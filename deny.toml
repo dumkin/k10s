@@ -7,11 +7,6 @@ all-features = false
 [advisories]
 version = 2
 yanked = "warn"
-ignore = [
-    # A proc macro that gtk 0.18 (the GTK 3 bindings under Tauri's Linux web view) runs at build time; nothing to move
-    # to until Tauri moves to GTK 4.
-    { id = "RUSTSEC-2024-0370", reason = "build-time proc macro of gtk 0.18, which Tauri's Linux web view needs" },
-]
 
 [licenses]
 version = 2
