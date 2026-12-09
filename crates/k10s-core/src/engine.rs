@@ -1051,7 +1051,7 @@ contexts: [{{name: prod-eu-z1, context: {{cluster: c, user: u}}}}, {{name: prod-
         assert!(!runs.exists(), "not due yet");
 
         inner.renew_expiring(now + Duration::from_secs(45));
-        let renewed = SystemTime::from(jiff::Timestamp::from_second(4_070_908_800).unwrap());
+        let renewed = SystemTime::UNIX_EPOCH + Duration::from_secs(4_070_908_800);
         until("the renewal", || endpoint.expires() == Some(renewed)).await;
         // One plugin run, for the connected cluster only; the cluster was not reconnected.
         assert_eq!(std::fs::read_to_string(&runs).unwrap(), "run\n");

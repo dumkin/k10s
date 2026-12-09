@@ -225,10 +225,7 @@ current-context: ctx
         let config = kube::Config::from_custom_kubeconfig(kc, &Default::default()).await.unwrap();
         let e = Error::from(kube::Client::try_from(config).err().expect("the plugin fails"));
         assert_clean(&e.message());
-        assert_eq!(
-            e.message(),
-            "auth error: exec auth plugin `sh -c echo please sign in again >&2; echo $API_TOKEN; exit 1` failed (exit status: 1): please sign in again"
-        );
+        assert_eq!(e.message(), "auth error: exec auth plugin `sh` failed (exit status: 1): please sign in again");
     }
 
     #[test]

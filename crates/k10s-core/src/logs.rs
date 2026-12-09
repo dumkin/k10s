@@ -24,6 +24,7 @@ use std::time::Duration;
 
 use futures::{AsyncBufRead, AsyncBufReadExt};
 use k8s_openapi::api::core::v1::Pod;
+use k8s_openapi::jiff::Timestamp;
 use kube::Api;
 use kube::api::LogParams;
 use serde::{Deserialize, Serialize};
@@ -515,10 +516,10 @@ fn text_hash(text: &str) -> u64 {
 
 impl Resume {
     /// Called before each read: where to start, `None` for the first read.
-    fn since(&mut self) -> Option<jiff::Timestamp> {
+    fn since(&mut self) -> Option<Timestamp> {
         let (s, _) = self.last?;
         self.skip = self.last.map(|l| (l, self.at_last.clone()));
-        jiff::Timestamp::new(s, 0).ok()
+        Timestamp::new(s, 0).ok()
     }
 
     /// Whether to send a line read from the stream (`false`: it was sent before a reconnect).
@@ -1148,7 +1149,7 @@ mod tests {
             assert!(r.admit(ts, text));
         }
         // Reconnect: asks from the start of second 11, replays b, c and an older line, then new ones.
-        assert_eq!(r.since(), jiff::Timestamp::new(11, 0).ok());
+        assert_eq!(r.since(), Timestamp::new(11, 0).ok());
         assert!(!r.admit(t(11, 1), "older"));
         assert!(!r.admit(t(11, 2), "c"));
         assert!(!r.admit(t(11, 2), "b"));

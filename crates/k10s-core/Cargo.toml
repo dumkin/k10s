@@ -19,7 +19,6 @@ serde_json.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
 parking_lot.workspace = true
-jiff.workspace = true
 # Already in the tree via kube: the stable per-cluster client (`cluster::Endpoint`) is a tower service.
 tower = { version = "0.5", features = ["util"] }
 http = "1"
