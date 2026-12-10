@@ -30,6 +30,8 @@
 
 - The apps still aren't notarized by Apple or signed for Windows. The first time, macOS asks you to allow k10s in **System Settings → Privacy & Security**, and Windows SmartScreen needs **More info → Run anyway**.
 - Coming from 0.1.0? See also [what's new in 0.1.1](https://github.com/dumkin/k10s/releases/tag/v0.1.1).
+- Fixed grouping of Go crash reports in the log viewer. Long stack traces no longer swallow subsequent log lines.
+- Updated Rust and frontend dependencies, including security fixes for JSON parsing.
 
 ### Install
 
