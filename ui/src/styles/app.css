@@ -3003,7 +3003,6 @@ button.fw-local:hover { text-decoration: underline; }
 .cmp-table tr.sec-start td { border-top: 1px solid var(--border-strong); }
 .cmp-path { color: var(--text); direction: rtl; text-align: left; }
 .cmp-path-text { direction: ltr; unicode-bidi: isolate; }
-.cmp-val.same { color: var(--text-3); }
 .cmp-val.diff { color: var(--text); background: var(--warn-soft); }
 .cmp-val.absent { color: var(--text-3); font-style: italic; }
 .cmp-val.more, .cmp-val.hidden { color: var(--text-2); font-style: italic; }

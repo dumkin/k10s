@@ -597,15 +597,18 @@ function ChangesTable(props: {
                       {(v, k) => {
                         const same = createMemo(() => k() > 0 && deepEqual(v, c.values[0]));
                         // Again when values are revealed or hidden.
-                        const shown = createMemo(() => {
+                        const shown = createMemo<ReturnType<typeof cell> & { highlight: boolean }>((prev) => {
                           const x = cell(v, c.path, hides()[k()], props.revealed);
                           // Texts: the first line that differs from this object's.
                           const lines = k() > 0 && !same() && x.kind === "more" && isBlock(v) && isBlock(c.values[0]) ? textChange(c.values[0], v) : null;
                           const text = lines ? `${lines.first}${lines.more ? ` (+${lines.more} more)` : ""}` : cut && x.text === v ? `…${x.text.slice(cut)}` : x.text;
-                          return { ...x, text };
+                          // Match the old table: revealing a Secret replaces the
+                          // highlighted cell style until the table is rebuilt.
+                          const highlight = k() > 0 && !same() && (!prev || (prev.highlight && prev.kind === x.kind));
+                          return { ...x, text, highlight };
                         });
                         return (
-                          <td class={[`cmp-val ${shown().kind}`, { same: same(), diff: k() > 0 && !same() }]} title={shown().title} onClick={() => props.onPick(c, k())}>
+                          <td class={[`cmp-val ${shown().kind}`, { diff: shown().highlight }]} title={shown().title} onClick={() => props.onPick(c, k())}>
                             {shown().text}
                           </td>
                         );
