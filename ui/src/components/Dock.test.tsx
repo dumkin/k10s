@@ -1,4 +1,5 @@
-import { render } from "solid-js/web";
+import { flush } from "solid-js";
+import { render } from "@solidjs/web";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import { settingsEdited, useFiles } from "../lib/persist";
 import "../registry/actions";
@@ -30,11 +31,11 @@ describe("the dock without terminals", () => {
     dispose = render(() => <Dock />, dock);
     const terminals = () => dock.querySelector(".dock-empty span")?.textContent?.replace(/\s+/g, " ").trim();
     expect(terminals()).toBe("No terminals. S opens a shell in the selected pod, A attaches to it.");
-    edit({ action: { shell: null } });
+    flush(() => edit({ action: { shell: null } }));
     expect(terminals()).toBe("No terminals. A attaches to the selected pod.");
-    edit({ action: { attach: [] } });
+    flush(() => edit({ action: { attach: [] } }));
     expect(terminals()).toBe("No terminals. S opens a shell in the selected pod.");
-    edit({ action: { shell: null, attach: null } });
+    flush(() => edit({ action: { shell: null, attach: null } }));
     expect(terminals()).toBe("No terminals.");
   });
 });

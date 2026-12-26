@@ -1,5 +1,5 @@
-import { createSignal, getOwner, type JSX, onCleanup, onMount } from "solid-js";
-import { Portal } from "solid-js/web";
+import { createSignal, getOwner, onCleanup, onSettled } from "solid-js";
+import { type JSX, Portal } from "@solidjs/web";
 import { bind, bindAll, canonicalCombo, keyCombos } from "../lib/hotkeys";
 import { popoverClosed, popoverOpened } from "../state/ui";
 
@@ -80,12 +80,10 @@ export function Popover(props: PopoverProps) {
     return { top: `${top}px`, left: `${left}px`, width: `${width()}px`, "max-height": `${Math.max(maxHeight, 160)}px` };
   };
 
-  onMount(() => {
+  onSettled(() => {
     const off = bind({ combo: "escape", run: () => props.onClose(), inInputs: true, priority: 100 });
-    onCleanup(off);
     // While it is open the keys are its own: the table and the details behind it don't move (see `modalOpen`).
     popoverOpened();
-    onCleanup(popoverClosed);
     // A menu takes the keyboard at once, on its first item (a picker's search field takes it by itself). Whatever
     // had it before gets it back when the popover closes: the keys of the logs, say, must keep working.
     const back = document.activeElement instanceof HTMLElement && document.activeElement !== document.body ? document.activeElement : null;
@@ -93,11 +91,13 @@ export function Popover(props: PopoverProps) {
       if (!box.isConnected || box.contains(document.activeElement)) return;
       menuItems(box)[0]?.focus({ preventScroll: true });
     });
-    onCleanup(() => {
+    return () => {
       const at = document.activeElement;
       const lost = !at || at === document.body || !at.isConnected || box.contains(at);
       if (lost && back?.isConnected) back.focus({ preventScroll: true });
-    });
+      popoverClosed();
+      off();
+    };
   });
 
   return (

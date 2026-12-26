@@ -1,5 +1,4 @@
-import { batch, createSignal } from "solid-js";
-import { createStore } from "solid-js/store";
+import { createSignal, createStore } from "solid-js";
 import type { DebugSpec, NodeShellSpec, TermSpec, TermState } from "../lib/backend";
 import { isNumber, isString, persisted, setting } from "../lib/persist";
 
@@ -65,12 +64,10 @@ let nextId = 0;
 /** Opens a new terminal tab (the dock opens on it); its session starts as the tab mounts. */
 export function openTerminal(target: TermTarget): number {
   const id = ++nextId;
-  batch(() => {
-    setTermStatus(id, { state: "connecting" });
-    setTermTabs([...termTabs(), { id, target }]);
-    setDockTab(id);
-    setDockOpen(true);
-  });
+  setTermStatus((draft) => { draft[id] = { state: "connecting" }; });
+  setTermTabs((tabs) => [...tabs, { id, target }]);
+  setDockTab(id);
+  setDockOpen(true);
   return id;
 }
 
@@ -81,15 +78,17 @@ export function openLogs(spec: LogsTabSpec): number {
 
 /** Closes a terminal tab (ending its session); the tab next to it is shown, else the port-forwards. */
 export function closeTerminal(id: number) {
-  const tabs = termTabs();
-  const at = tabs.findIndex((t) => t.id === id);
-  if (at < 0) return;
-  const rest = tabs.filter((t) => t.id !== id);
-  batch(() => {
-    setTermTabs(rest);
-    if (dockTab() === id) setDockTab(rest[Math.min(at, rest.length - 1)]?.id ?? "forwards");
-    setTermStatus(id, undefined!);
+  let next: number | "forwards" | undefined;
+  setTermTabs((tabs) => {
+    const at = tabs.findIndex((t) => t.id === id);
+    if (at < 0) return tabs;
+    const rest = tabs.filter((t) => t.id !== id);
+    next = rest[Math.min(at, rest.length - 1)]?.id ?? "forwards";
+    return rest;
   });
+  if (next === undefined) return;
+  setDockTab((shown) => shown === id ? next! : shown);
+  setTermStatus((draft) => { delete draft[id]; });
 }
 
 /** The tab's title: what it is in, without the cluster (the tab strip shows that as a colour). */

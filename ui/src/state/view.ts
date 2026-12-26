@@ -1,6 +1,5 @@
 import { HELM_RELEASES } from "../lib/helm";
-import { type Accessor, batch, createMemo, createSignal, onCleanup, untrack } from "solid-js";
-import { createStore, reconcile, type SetStoreFunction } from "solid-js/store";
+import { type Accessor, createEffect, createMemo, createSignal, createStore, onCleanup, onFlush, reconcile, type StoreSetter, untrack } from "solid-js";
 import { backend, type Column, type FeedStatus, type ResourceInfo, type Row, type ViewBatch, type ViewMessage, type ViewSpec } from "../lib/backend";
 import { breadcrumb } from "../lib/watchdog";
 
@@ -83,9 +82,13 @@ function createRefresher(bump: () => void, label: () => string, size: () => numb
     timer = undefined;
     const started = performance.now();
     bump();
-    doneAt = performance.now();
-    cost = doneAt - started;
-    if (cost > SLOW_REFRESH_MS) breadcrumb(`slow refresh ${Math.round(cost)}ms: ${label()}`);
+    // Writes are staged. Include the sort, filter and DOM updates they trigger in
+    // the cost of the refresh, even for a spec change inside another effect.
+    onFlush(() => {
+      doneAt = performance.now();
+      cost = doneAt - started;
+      if (cost > SLOW_REFRESH_MS) breadcrumb(`slow refresh ${Math.round(cost)}ms: ${label()}`);
+    });
   };
   return {
     schedule() {
@@ -106,13 +109,27 @@ function createRefresher(bump: () => void, label: () => string, size: () => numb
   };
 }
 
-function applyStatus(statuses: Record<string, FeedState>, setStatuses: SetStoreFunction<Record<string, FeedState>>, m: Extract<ViewMessage, { t: "status" }>) {
+// The transport can still deliver a queued batch after close. Never let it
+// change the next generation's maps or arm a refresh after disposal.
+function subscribe(spec: ViewSpec, apply: (batch: ViewBatch) => void, helm = false) {
+  let active = true;
+  const receive = (batch: ViewBatch) => { if (active) apply(batch); };
+  const sub = helm ? backend().subscribeHelm(spec, receive) : backend().subscribeView(spec, receive);
+  return () => {
+    active = false;
+    sub.close();
+  };
+}
+
+function applyStatus(setStatuses: StoreSetter<Record<string, FeedState>>, m: Extract<ViewMessage, { t: "status" }>) {
   const { t: _t, ...status } = m;
-  setStatuses(feedKey(m.c, m.ns), status as FeedState);
   // A namespace feed's status supersedes the cluster-level placeholder: "connecting", or the error of an
   // earlier attempt (the cluster was unreachable, then connected — the engine resolves it again).
   const ck = feedKey(m.c, null);
-  if (m.ns !== null && (statuses[ck]?.state === "connecting" || statuses[ck]?.state === "error")) setStatuses(ck, undefined!);
+  setStatuses((draft) => {
+    draft[feedKey(m.c, m.ns)] = status as FeedState;
+    if (m.ns !== null && (draft[ck]?.state === "connecting" || draft[ck]?.state === "error")) delete draft[ck];
+  });
 }
 
 function createLoading(spec: Accessor<ViewSpec | null>, statuses: Record<string, FeedState>, version: Accessor<number>) {
@@ -133,7 +150,7 @@ function createLoading(spec: Accessor<ViewSpec | null>, statuses: Record<string,
  * Must be called inside a reactive owner; re-subscribes whenever `spec()` changes.
  */
 export function createViewFeed(spec: Accessor<ViewSpec | null>): ViewFeed {
-  const stableSpec = createMemo(spec, null, { equals: specEquals });
+  const stableSpec = createMemo(spec, { equals: specEquals });
   const [columns, setColumns] = createSignal<Column[]>([], { equals: false });
   const [version, setVersion] = createSignal(0);
   const [generation, setGeneration] = createSignal(0);
@@ -149,22 +166,23 @@ export function createViewFeed(spec: Accessor<ViewSpec | null>): ViewFeed {
   // before the rows that came with it (no flash of an empty table).
   let meta: ViewMessage[] = [];
   const refresh = createRefresher(
-    () =>
-      batch(() => {
-        for (const m of meta) {
-          // The engine sends the view's columns again when a cluster adds some (their union, only ever appended
-          // to): rows keep their cells by position among them.
-          if (m.t === "schema") setColumns(m.columns);
-          else if (m.t === "resolved") {
-            setResolved(m.c, m.resource);
-            // A cluster resolved again (columns found after all, discovery refreshed) may drop its notice.
-            setNotices(m.c, m.notice ?? undefined!);
-          }
-          else if (m.t === "status") applyStatus(statuses, setStatuses, m);
-        }
-        meta = [];
-        setVersion((v) => v + 1);
-      }),
+    () => {
+      for (const m of meta) {
+        // The engine sends the view's columns again when a cluster adds some (their union, only ever appended
+        // to): rows keep their cells by position among them.
+        if (m.t === "schema") setColumns(m.columns);
+        else if (m.t === "resolved") {
+          setResolved((draft) => { draft[m.c] = m.resource; });
+          // A cluster resolved again (columns found after all, discovery refreshed) may drop its notice.
+          setNotices((draft) => {
+            if (m.notice != null) draft[m.c] = m.notice;
+            else delete draft[m.c];
+          });
+        } else if (m.t === "status") applyStatus(setStatuses, m);
+      }
+      meta = [];
+      setVersion((v) => v + 1);
+    },
     () => {
       const s = untrack(stableSpec);
       return s ? `${describe(s)} (${index.size} rows)` : "";
@@ -228,36 +246,34 @@ export function createViewFeed(spec: Accessor<ViewSpec | null>): ViewFeed {
     if (changed) refresh.schedule();
   };
 
-  createMemo(() => {
-    const s = stableSpec();
-    untrack(() => {
-      feeds = new Map();
-      index = new Map();
-      staged = new Map();
-      meta = [];
-      batch(() => {
-        setColumns([]);
-        setStatuses(reconcile({}));
-        setResolved(reconcile({}));
-        setNotices(reconcile({}));
-        setGeneration((g) => g + 1);
-        refresh.now();
-      });
-    });
-    if (!s || !s.clusters.length) return;
-    // Helm releases come from the engine's own reader of their records, as a table like any other.
-    const sub = s.resource === HELM_RELEASES ? backend().subscribeHelm(s, apply) : backend().subscribeView(s, apply);
-    onCleanup(() => sub.close());
+  let subscribed: ViewSpec | null = null;
+  createEffect(stableSpec, (s) => {
+    subscribed = s;
+    feeds = new Map();
+    index = new Map();
+    staged = new Map();
+    meta = [];
+    setColumns([]);
+    setStatuses(reconcile({}));
+    setResolved(reconcile({}));
+    setNotices(reconcile({}));
+    setGeneration((g) => g + 1);
+    refresh.now();
+    if (s?.clusters.length) return subscribe(s, apply, s.resource === HELM_RELEASES);
   });
 
   const rows = createMemo(() => {
     version();
+    // The next resource and its reveal request can be read before the
+    // subscription effect runs. Never match a name against the old table.
+    if (stableSpec() !== subscribed) return [];
     const out: UIRow[] = [];
     for (const f of feeds.values()) for (const r of f.values()) out.push(r);
     return out;
   });
 
-  return { columns, rows, statuses, resolved, notices, version, generation, loading: createLoading(stableSpec, statuses, version), rowByKey: (k) => index.get(k) };
+  const rowByKey = (k: string) => stableSpec() === subscribed ? index.get(k) : undefined;
+  return { columns, rows, statuses, resolved, notices, version, generation, loading: createLoading(stableSpec, statuses, version), rowByKey };
 }
 
 export interface NamesFeed {
@@ -280,10 +296,7 @@ export function createNamesFeed(spec: Accessor<ViewSpec | null>): NamesFeed {
     () => {
       const s = spec();
       return s && { ...s, projection: "names" as const };
-    },
-    null,
-    { equals: specEquals },
-  );
+    }, { equals: specEquals });
   const [version, setVersion] = createSignal(0);
   const [statuses, setStatuses] = createStore<Record<string, FeedState>>({});
   let feeds = new Map<string, Map<string, number>>();
@@ -292,12 +305,11 @@ export function createNamesFeed(spec: Accessor<ViewSpec | null>): NamesFeed {
   let staged = new Map<string, string[]>();
   let pendingStatuses: Extract<ViewMessage, { t: "status" }>[] = [];
   const refresh = createRefresher(
-    () =>
-      batch(() => {
-        for (const m of pendingStatuses) applyStatus(statuses, setStatuses, m);
-        pendingStatuses = [];
-        setVersion((v) => v + 1);
-      }),
+    () => {
+      for (const m of pendingStatuses) applyStatus(setStatuses, m);
+      pendingStatuses = [];
+      setVersion((v) => v + 1);
+    },
     () => {
       const s = untrack(stableSpec);
       return s ? `${describe(s)} names` : "";
@@ -353,21 +365,14 @@ export function createNamesFeed(spec: Accessor<ViewSpec | null>): NamesFeed {
     if (changed) refresh.schedule();
   };
 
-  createMemo(() => {
-    const s = stableSpec();
-    untrack(() => {
-      feeds = new Map();
-      byCluster = new Map();
-      staged = new Map();
-      pendingStatuses = [];
-      batch(() => {
-        setStatuses(reconcile({}));
-        refresh.now();
-      });
-    });
-    if (!s || !s.clusters.length) return;
-    const sub = backend().subscribeView(s, apply);
-    onCleanup(() => sub.close());
+  createEffect(stableSpec, (s) => {
+    feeds = new Map();
+    byCluster = new Map();
+    staged = new Map();
+    pendingStatuses = [];
+    setStatuses(reconcile({}));
+    refresh.now();
+    if (s?.clusters.length) return subscribe(s, apply);
   });
 
   return { version, clusters: () => byCluster, statuses, loading: createLoading(stableSpec, statuses, version) };

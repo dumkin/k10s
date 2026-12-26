@@ -1,5 +1,7 @@
-import { render } from "solid-js/web";
+import { flush } from "solid-js";
+import { render } from "@solidjs/web";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
+import { dispatch } from "../test/turn";
 import { bind, installHotkeys } from "../lib/hotkeys";
 import { createListNav, Popover } from "./Popover";
 
@@ -18,13 +20,14 @@ function mountList(start = 5) {
   document.body.append(root);
   dispose = render(() => {
     nav = createListNav(() => 10, () => root);
-    nav.setIndex(start);
     return <input />;
   }, root);
+  nav.setIndex(start);
+  flush();
   return () => nav.index();
 }
 
-const press = (init: KeyboardEventInit) => document.querySelector("input")!.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, cancelable: true, ...init }));
+const press = (init: KeyboardEventInit) => dispatch(document.querySelector("input")!, new KeyboardEvent("keydown", { bubbles: true, cancelable: true, ...init }));
 
 describe("createListNav", () => {
   it("moves with ⌃N / ⌃P, even where Ctrl+P is the palette shortcut (Linux, Windows)", () => {
@@ -80,7 +83,7 @@ describe("a menu", () => {
     const items = [...document.querySelectorAll<HTMLButtonElement>(".menu .opt")];
     const key = (init: KeyboardEventInit) => {
       const e = new KeyboardEvent("keydown", { bubbles: true, cancelable: true, ...init });
-      (document.activeElement ?? document.body).dispatchEvent(e);
+      dispatch(document.activeElement ?? document.body, e);
       return e;
     };
     expect(document.activeElement).toBe(items[0]);

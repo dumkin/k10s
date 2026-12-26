@@ -24,23 +24,19 @@
     "tauri": "cd .. && tauri"
   },
   "dependencies": {
+    "@solidjs/web": "^2.0.6",
     "@tauri-apps/api": "^2.13.0",
     "@xterm/addon-fit": "^0.11.0",
     "@xterm/xterm": "^6.0.0",
-    "solid-js": "^1.9.19"
+    "solid-js": "^2.0.6"
   },
   "devDependencies": {
+    "@solidjs/vite-plugin": "^3.0.1",
     "@tauri-apps/cli": "^2.13.1",
     "jsdom": "^31.3.0",
     "oxlint": "^1.99.0",
     "typescript": "^7.1.2",
     "vite": "^8.4.5",
-    "vite-plugin-solid": "^2.11.17",
     "vitest": "^5.1.2"
-  },
-  "overrides": {
-    "babel-plugin-jsx-dom-expressions@0.40.x": {
-      "parse5": "^8.1.1"
-    }
   }
 }

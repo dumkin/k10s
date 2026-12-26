@@ -74,7 +74,7 @@ function RunningRow(props: { f: ForwardInfo }) {
   const state = () => (f().error ? "err" : f().connections ? "ok" : "idle");
   const via = () => (f().pod && f().spec.resource !== "pods" ? `pod ${f().pod}:${f().podPort}` : undefined);
   return (
-    <div class="fw-row" classList={{ failing: !!f().error }}>
+    <div class={["fw-row", { failing: !!f().error }]}>
       <span class={`fw-dot ${state()}`} title={f().error ? "The latest connection failed" : f().connections ? "Carrying traffic" : "Listening"} />
       <button class="fw-local mono" title={`Open ${url()} in the browser`} onClick={() => void openForward(f())}>
         localhost:{f().localPort}
@@ -100,7 +100,7 @@ function RunningRow(props: { f: ForwardInfo }) {
         <button class="btn sm ghost icon" title="Copy the URL" onClick={() => void copyText(url(), "Copied to clipboard", url())}>
           <Icon name="copy" size={12} />
         </button>
-        <button class="btn sm ghost icon" classList={{ on: isPinned(f().spec) }} title={isPinned(f().spec) ? "Unpin" : "Pin: keep it here to start again later"} onClick={() => togglePin(f().spec, f().localPort)}>
+        <button class={["btn sm ghost icon", { on: isPinned(f().spec) }]} title={isPinned(f().spec) ? "Unpin" : "Pin: keep it here to start again later"} onClick={() => togglePin(f().spec, f().localPort)}>
           <Icon name="star" size={12} />
         </button>
         <button class="btn sm ghost icon" title="Stop" onClick={() => void stopForward(f())}>

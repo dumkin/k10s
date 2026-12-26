@@ -1,4 +1,5 @@
-import { render } from "solid-js/web";
+import { flush } from "solid-js";
+import { render } from "@solidjs/web";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { LogMessage, LogSpec, LogTarget } from "../../lib/backend";
 import { Tone } from "../../lib/backend";
@@ -654,6 +655,7 @@ describe("log view", () => {
     await press("Enter");
     await type("!healthz");
     input.blur();
+    flush();
     expect(recentQueries.list()).toEqual(["!healthz", "timeout"]);
     // One that shows no lines (a typo, most likely) is left out: the keyboard leaves it for "Clear filters".
     await type("timeuot");
@@ -752,6 +754,7 @@ describe("log view", () => {
       input.focus();
       await query(root, q);
       input.blur();
+      flush();
     }
     expect(recentQueries.list()).toEqual(["line 7"]);
   });
@@ -1181,6 +1184,7 @@ describe("log histogram", () => {
     Object.defineProperty(box, "clientWidth", { configurable: true, value: w });
     box.getBoundingClientRect = () => ({ left: 0, top: 0, right: w, bottom: 46, width: w, height: 46, x: 0, y: 0, toJSON: () => ({}) });
     resize(box, 46);
+    flush();
   };
   const strip = (root: HTMLElement, w = 600) => {
     const box = root.querySelector<HTMLElement>(".lhist")!;
@@ -1191,6 +1195,7 @@ describe("log histogram", () => {
   const tall = (view: HTMLElement, h: number) => {
     Object.defineProperty(view, "clientHeight", { configurable: true, value: h });
     resize(view, h);
+    flush();
   };
   /** The pointer at x (moves say no button is held, as events handed to WebKit by software do). */
   const point = async (box: HTMLElement, type: string, x: number) => {

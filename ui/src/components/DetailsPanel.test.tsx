@@ -1,6 +1,7 @@
-import { batch, createEffect, createMemo, createRoot, createSignal, onCleanup } from "solid-js";
-import { render } from "solid-js/web";
+import { flush, createEffect, createMemo, createRoot, createSignal, onCleanup } from "solid-js";
+import { render } from "@solidjs/web";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { advance, dispatch } from "../test/turn";
 import { Tone } from "../lib/backend";
 import type { UIRow } from "../state/view";
 
@@ -73,6 +74,7 @@ beforeEach(() => {
   feed.setRows(pods);
   feed.setGeneration(0);
   feed.setLoading(false);
+  flush();
   mounted.length = 0;
   seen.length = 0;
 });
@@ -96,24 +98,24 @@ const stale = () => !!document.querySelector(".d-body.stale");
 
 describe("DetailsPanel", () => {
   it("shows the object it opens with right away", () => {
-    openDetails("z1/pod-3");
+    flush(() => openDetails("z1/pod-3"));
     mount();
     expect([title(), probe()]).toEqual(["pod-3", "pod-3"]);
     expect(mounted).toEqual(["z1/pod-3"]);
   });
 
   it("mounts tabs only for the row the selection rests on (j/k held down opens nothing for the rows passed)", () => {
-    openDetails("z1/pod-0");
+    flush(() => openDetails("z1/pod-0"));
     mount();
     for (let i = 1; i <= 8; i++) {
       setSelectedKey(`z1/pod-${i}`);
-      vi.advanceTimersByTime(SETTLE_MS / 4);
+      advance(SETTLE_MS / 4);
       // The header follows at once; the tab keeps showing the row left (stepped back, not blank), nothing is opened
       // for the new one yet.
       expect([title(), probe(), stale()]).toEqual([`pod-${i}`, "pod-0", true]);
     }
     expect([...live]).toEqual(["z1/pod-0"]);
-    vi.advanceTimersByTime(SETTLE_MS);
+    advance(SETTLE_MS);
     expect([probe(), stale()]).toEqual(["pod-8", false]);
     expect(mounted).toEqual(["z1/pod-0", "z1/pod-8"]);
     expect([...live]).toEqual(["z1/pod-8"]);
@@ -131,27 +133,28 @@ describe("DetailsPanel", () => {
       when: () => true,
       component: (p) => {
         const ready = deferReady();
-        createEffect(() => loaded().has(p.row.key) && ready());
+        createEffect(() => loaded().has(p.row.key), (loaded) => { if (loaded) ready(); });
         return <div class="slow">{loaded().has(p.row.key) ? p.row.n : ""}</div>;
       },
     });
     try {
       setLoaded(new Set(["z1/pod-0"]));
       openDetails("z1/pod-0");
+      flush();
       mount();
       const slow = () => [...document.querySelectorAll(".d-layer:not(.pending) .slow")].map((e) => e.textContent);
       expect(slow()).toEqual(["pod-0"]);
       setSelectedKey("z1/pod-1");
-      vi.advanceTimersByTime(SETTLE_MS);
+      advance(SETTLE_MS);
       // pod-1's tab is mounted (loading, out of sight); pod-0's stays shown, stepped back.
       expect([slow(), document.querySelectorAll(".d-layer.pending .slow").length, stale()]).toEqual([["pod-0"], 1, true]);
-      setLoaded(new Set(["z1/pod-0", "z1/pod-1"]));
+      flush(() => setLoaded(new Set(["z1/pod-0", "z1/pod-1"])));
       expect([slow(), document.querySelectorAll(".d-layer").length, stale()]).toEqual([["pod-1"], 1, false]);
       // One that never says it is ready shows anyway, after a moment.
       setSelectedKey("z1/pod-2");
-      vi.advanceTimersByTime(SETTLE_MS);
+      advance(SETTLE_MS);
       expect(slow()).toEqual(["pod-1"]);
-      vi.advanceTimersByTime(READY_WAIT_MS);
+      advance(READY_WAIT_MS);
       expect(slow()).toEqual([""]);
     } finally {
       registerDetailTab({ id: "slow", title: "Slow", icon: "info", order: -2, when: () => false, component: () => null });
@@ -168,7 +171,7 @@ describe("DetailsPanel", () => {
       when: () => true,
       component: (p) => {
         const ready = deferReady();
-        createEffect(() => p.row.key === "z1/pod-0" && ready());
+        createEffect(() => p.row.key === "z1/pod-0", (loaded) => { if (loaded) ready(); });
         return <div class="slow">{p.row.n}</div>;
       },
     });
@@ -185,12 +188,13 @@ describe("DetailsPanel", () => {
     });
     try {
       openDetails("z1/pod-0");
+      flush();
       mount();
       setSelectedKey("z1/pod-1");
-      vi.advanceTimersByTime(SETTLE_MS);
+      advance(SETTLE_MS);
       // pod-1's Slow never says it is ready; the user picks Quick meanwhile.
       expect(document.querySelectorAll(".d-layer.pending").length).toBe(1);
-      setDetailsTab("quick");
+      flush(() => setDetailsTab("quick"));
       const shown = () => [...document.querySelectorAll(".d-layer:not(.pending)")].map((l) => l.textContent);
       expect([shown(), quick, stale()]).toEqual([["pod-1"], ["z1/pod-1"], false]);
     } finally {
@@ -200,19 +204,20 @@ describe("DetailsPanel", () => {
   });
 
   it("follows changes of the object it shows, also while the selection is elsewhere, and keeps it when the selection comes back", () => {
-    openDetails("z1/pod-0");
+    flush(() => openDetails("z1/pod-0"));
     mount();
     feed.setRows(pods.map((r) => (r.key === "z1/pod-0" ? { ...r, rv: "2" } : r)));
+    flush();
     expect(seen).toEqual(["z1/pod-0", "z1/pod-0"]);
     // pod-1 and straight back: nothing opens for pod-1, and pod-0's tab stays as it is.
     setSelectedKey("z1/pod-1");
-    vi.advanceTimersByTime(SETTLE_MS / 4);
+    advance(SETTLE_MS / 4);
     expect([probe(), stale()]).toEqual(["pod-0", true]);
-    feed.setRows(pods.map((r) => (r.key === "z1/pod-0" ? { ...r, rv: "3", n: "pod-0 (3)" } : r)));
+    flush(() => feed.setRows(pods.map((r) => (r.key === "z1/pod-0" ? { ...r, rv: "3", n: "pod-0 (3)" } : r))));
     expect(probe()).toBe("pod-0 (3)");
-    setSelectedKey("z1/pod-0");
+    flush(() => setSelectedKey("z1/pod-0"));
     expect([probe(), stale()]).toEqual(["pod-0 (3)", false]);
-    vi.advanceTimersByTime(SETTLE_MS);
+    advance(SETTLE_MS);
     expect([probe(), mounted]).toEqual(["pod-0 (3)", ["z1/pod-0"]]);
     expect(seen).toEqual(["z1/pod-0", "z1/pod-0", "z1/pod-0"]);
   });
@@ -221,18 +226,19 @@ describe("DetailsPanel", () => {
     const badges = () => [...document.querySelectorAll(".details .sub .badge")].map((b) => b.textContent);
     const actions = () => document.querySelectorAll(".d-actions button").length;
     openDetails("z1/pod-3");
+    flush();
     mount();
     expect([badges(), actions() > 0]).toEqual([[], true]);
 
     // Other namespaces picked: everything is listed anew. Until that is done, pod-3 may come back.
-    batch(() => {
+    flush(() => {
       feed.setGeneration(1);
       feed.setLoading(true);
       feed.setRows([]);
     });
     expect([title(), badges(), actions() > 0]).toEqual(["pod-3", [], true]);
     // It did not: not deleted, just not in this view.
-    batch(() => {
+    flush(() => {
       feed.setLoading(false);
       feed.setRows(pods.filter((r) => r.key !== "z1/pod-3"));
     });
@@ -241,14 +247,16 @@ describe("DetailsPanel", () => {
     // Back in a later view; then deleted from it.
     feed.setGeneration(2);
     feed.setRows(pods);
+    flush();
     expect([badges(), actions() > 0]).toEqual([[], true]);
-    feed.setRows(pods.filter((r) => r.key !== "z1/pod-3"));
+    flush(() => feed.setRows(pods.filter((r) => r.key !== "z1/pod-3")));
     expect([title(), badges(), actions()]).toEqual(["pod-3", ["deleted"], 0]);
   });
 
   it("greys out the actions read-only mode disables, says on hover that read-only mode did it, and clicking them does nothing", async () => {
     noteReadOnlyRefusal();
     openDetails("z1/pod-3");
+    flush();
     mount();
     const button = (label: string) => [...document.querySelectorAll<HTMLButtonElement>(".d-actions button")].find((b) => b.textContent === label)!;
     const del = button("Delete…");
@@ -267,12 +275,13 @@ describe("DetailsPanel", () => {
   });
 
   it("fills the window in full view, where j / k, g / G and Space scroll it", () => {
-    openDetails("z1/pod-3");
+    flush(() => openDetails("z1/pod-3"));
     mount();
     const panel = document.querySelector<HTMLElement>(".details")!;
     expect([panel.classList.contains("full"), !!panel.querySelector(".resizer")]).toEqual([false, true]);
     // The full view button (f).
     panel.querySelector<HTMLButtonElement>('button[data-hint="f"]')!.click();
+    flush();
     expect([detailsFull(), panel.classList.contains("full"), !!panel.querySelector(".resizer"), panel.style.width]).toEqual([true, true, false, ""]);
 
     // jsdom does no layout: a body 1000px tall with room for 300px.
@@ -283,7 +292,7 @@ describe("DetailsPanel", () => {
       scrollHeight: { configurable: true, value: 1000 },
       clientHeight: { configurable: true, value: 300 },
     });
-    const press = (init: KeyboardEventInit) => document.body.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, cancelable: true, ...init }));
+    const press = (init: KeyboardEventInit) => dispatch(document.body, new KeyboardEvent("keydown", { bubbles: true, cancelable: true, ...init }));
     press({ key: "j", code: "KeyJ" });
     press({ key: "j", code: "KeyJ" });
     expect(top).toBe(72);
@@ -298,7 +307,7 @@ describe("DetailsPanel", () => {
     expect(selectedKey()).toBe("z1/pod-3");
 
     // Side by side again, the keys are the table's (focus is not in the panel).
-    setDetailsFull(false);
+    flush(() => setDetailsFull(false));
     press({ key: "j", code: "KeyJ" });
     expect(top).toBe(270);
   });

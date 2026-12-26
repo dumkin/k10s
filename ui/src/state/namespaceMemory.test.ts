@@ -1,3 +1,4 @@
+import { flush } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { FeedState } from "./view";
 
@@ -10,14 +11,14 @@ const feeds = vi.hoisted(() => ({
 }));
 vi.mock("./view", async (importOriginal) => {
   const { createSignal } = await import("solid-js");
-  const { createStore, reconcile } = await import("solid-js/store");
+  const { createStore, reconcile } = await import("solid-js");
   const [main, setMain] = createStore<Record<string, FeedState>>({});
   const [listing, setListing] = createStore<Record<string, FeedState>>({});
   const [version, setVersion] = createSignal(0);
   const names = new Map<string, Map<string, number>>();
   Object.assign(feeds, {
-    setMain: (k: string, s: FeedState | undefined) => setMain(k, s!),
-    setListing: (k: string, s: FeedState | undefined) => setListing(k, s!),
+    setMain: (k: string, s: FeedState | undefined) => setMain((draft) => { if (s) draft[k] = s; else delete draft[k]; }),
+    setListing: (k: string, s: FeedState | undefined) => setListing((draft) => { if (s) draft[k] = s; else delete draft[k]; }),
     setNames: (c: string, list: string[]) => {
       names.set(c, new Map(list.map((n) => [n, 1])));
       setVersion((v) => v + 1);
@@ -47,7 +48,7 @@ describe("namespace memory", () => {
     localStorage.setItem("k10s:namespaceMemory", JSON.stringify(["payments"]));
     const nav = await import("./nav");
     expect(nav.rememberedNamespaces(["prod-eu-z1"])).toEqual([]);
-    nav.rememberNamespaces(["orders"], ["prod-eu-z1"]);
+    flush(() => nav.rememberNamespaces(["orders"], ["prod-eu-z1"]));
     expect(nav.rememberedNamespaces(["prod-eu-z1"])).toEqual(["orders"]);
   });
 });
@@ -79,6 +80,7 @@ describe("remembering namespaces that worked", () => {
   it("remembers a namespace once a cluster that can't list namespaces served it, not a typo it refused", async () => {
     const nav = await app(["prod-eu-z1", "stage-us"]);
     nav.setNamespaces(["payments", "paymnets"]);
+    flush();
     expect(nav.rememberedNamespaces(["prod-eu-z1", "stage-us"])).toEqual([]);
 
     // Neither cluster may list namespaces (strict RBAC): what they serve decides.
@@ -87,6 +89,7 @@ describe("remembering namespaces that worked", () => {
     feeds.setMain("prod-eu-z1|payments", ready("prod-eu-z1", "payments"));
     feeds.setMain("prod-eu-z1|paymnets", forbidden("prod-eu-z1", "paymnets"));
     feeds.setMain("stage-us|payments", forbidden("stage-us", "payments"));
+    flush();
     expect(nav.rememberedNamespaces(["prod-eu-z2"])).toEqual(["payments"]);
     // Only for the cluster (family) that served it.
     expect(nav.rememberedNamespaces(["stage-us"])).toEqual([]);
@@ -98,9 +101,11 @@ describe("remembering namespaces that worked", () => {
     // A cluster-wide role lists pods in a namespace that doesn't exist: nothing, no 403.
     feeds.setMain("prod-eu-z1|payments", ready("prod-eu-z1", "payments"));
     feeds.setMain("prod-eu-z1|paymnets", ready("prod-eu-z1", "paymnets"));
+    flush();
     expect(nav.rememberedNamespaces(["prod-eu-z1"])).toEqual([]);
     feeds.setNames("prod-eu-z1", ["kube-system", "payments"]);
     feeds.setListing("prod-eu-z1|", ready("prod-eu-z1"));
+    flush();
     expect(nav.rememberedNamespaces(["prod-eu-z1"])).toEqual(["payments"]);
   });
 
@@ -109,13 +114,14 @@ describe("remembering namespaces that worked", () => {
     feeds.setNames("prod-eu-z1", ["billing", "ledger", "orders"]);
     feeds.setListing("prod-eu-z1|", ready("prod-eu-z1"));
     nav.setNamespaces(["orders", "ledger"]);
+    flush();
     expect(nav.rememberedNamespaces()).toEqual(["ledger", "orders"]);
-    nav.toggleNamespace("billing");
+    flush(() => nav.toggleNamespace("billing"));
     expect(nav.rememberedNamespaces()).toEqual(["billing", "ledger", "orders"]);
     // Closed and opened again: the most recent again.
-    nav.toggleNamespace("orders");
+    flush(() => nav.toggleNamespace("orders"));
     expect(nav.rememberedNamespaces()).toEqual(["billing", "ledger", "orders"]);
-    nav.toggleNamespace("orders");
+    flush(() => nav.toggleNamespace("orders"));
     expect(nav.rememberedNamespaces()).toEqual(["orders", "billing", "ledger"]);
   });
 });

@@ -1,5 +1,6 @@
-import { createMemo, createRoot, createSignal } from "solid-js";
+import { createMemo, createRoot, createSignal, flush } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { advance } from "../../test/turn";
 import type { LogLine } from "../../lib/backend";
 import { type Filter, LogBuffer } from "../logBuffer";
 import { createPasses } from "./passes";
@@ -16,13 +17,14 @@ function setup(wait?: () => number) {
   const [version, setVersion] = createSignal(0);
   const [filter, setFilter] = createSignal(errors);
   return createRoot((dispose) => {
-    const view = createMemo(() => (version(), b.view(filter())), undefined, { equals: false });
+    const view = createMemo(() => (version(), b.view(filter())), { equals: false });
     const passes = createPasses(view, () => b, 400, wait);
     let n = 0;
     const counted = createMemo(() => (passes.lines(), ++n));
     const add = (...lines: LogLine[]) => {
       b.add(lines);
       setVersion((v) => v + 1);
+      flush();
     };
     return { add, setFilter, passes, counted, dispose };
   });
@@ -33,22 +35,22 @@ describe("passes over a view of the lines", () => {
     const p = setup();
     expect(p.counted()).toBe(1);
     p.add([0, 1, "ERROR a"]);
-    vi.advanceTimersByTime(399);
+    advance(399);
     expect(p.counted()).toBe(1);
-    vi.advanceTimersByTime(1);
+    advance(1);
     expect(p.counted()).toBe(2);
     // Batches meanwhile: one pass.
     p.add([0, 2, "ERROR b"]);
     p.add([0, 3, "ERROR c"]);
-    vi.advanceTimersByTime(400);
+    advance(400);
     expect(p.counted()).toBe(3);
     // Lines the view leaves out (filtered out, or come while paused): none.
     p.add([0, 4, "INFO d"]);
-    vi.advanceTimersByTime(1000);
+    advance(1000);
     expect(p.counted()).toBe(3);
     // A while after the last pass: the next one at once (on the next turn).
     p.add([0, 5, "ERROR e"]);
-    vi.advanceTimersByTime(0);
+    advance(0);
     expect(p.counted()).toBe(4);
     p.dispose();
   });
@@ -58,8 +60,9 @@ describe("passes over a view of the lines", () => {
     p.add([0, 1, "ERROR a"]);
     expect(p.counted()).toBe(1);
     p.setFilter(warnings);
+    flush();
     expect(p.counted()).toBe(2);
-    vi.advanceTimersByTime(1000);
+    advance(1000);
     expect(p.counted()).toBe(2);
     p.dispose();
   });
@@ -68,15 +71,15 @@ describe("passes over a view of the lines", () => {
     let held = 0;
     const p = setup(() => held);
     p.passes.soon(16);
-    vi.advanceTimersByTime(16);
+    advance(16);
     expect(p.counted()).toBe(2);
     held = 1000;
     p.add([0, 1, "ERROR a"]);
-    vi.advanceTimersByTime(900);
+    advance(900);
     expect(p.counted()).toBe(2);
     held = 0;
     p.passes.release();
-    vi.advanceTimersByTime(0);
+    advance(0);
     expect(p.counted()).toBe(3);
     p.dispose();
   });

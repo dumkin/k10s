@@ -1,4 +1,5 @@
-import { createMemo, createResource, createSignal, For, type JSX, Show } from "solid-js";
+import { createMemo, createSignal, For, Show } from "solid-js";
+import { type JSX } from "@solidjs/web";
 import { Icon } from "../components/Icon";
 import { backend, errorMessage, toError } from "../lib/backend";
 import {
@@ -19,7 +20,7 @@ import {
 } from "../lib/podspec";
 import { reveal } from "../state/nav";
 import { copyText } from "../state/ui";
-import { type K8sObject, KV, Labels, Section } from "./common";
+import { createSafeResource, type K8sObject, KV, Labels, Section } from "./common";
 
 // What a pod spec says, readably: a container's probes and environment (values from ConfigMaps and Secrets filled in,
 // Secrets only once asked for), its volumes and where they are mounted, and what decides where the pod may run.
@@ -100,12 +101,13 @@ const ENV_SHOWN = 8;
 type Loaded = { ok: true; obj: K8sObject } | { ok: false; error: unknown };
 
 /** One referenced ConfigMap or Secret, read when asked (`when`). */
-function useRef(load: RefLoader, resource: () => "configmaps" | "secrets", name: () => string, when: () => boolean) {
-  const [res] = createResource(
-    () => (when() ? { resource: resource(), name: name() } : false),
-    ({ resource, name }) => load(resource, name).then((obj): Loaded => ({ ok: true, obj }), (error): Loaded => ({ ok: false, error })),
+function useRef(loader: () => RefLoader, resource: () => "configmaps" | "secrets", name: () => string, when: () => boolean) {
+  const current = createMemo(loader);
+  const res = createSafeResource(
+    () => (when() ? { resource: resource(), name: name(), load: current() } : false),
+    ({ resource, name, load }) => load(resource, name).then((obj): Loaded => ({ ok: true, obj }), (error): Loaded => ({ ok: false, error })),
   );
-  return res;
+  return res.value;
 }
 
 /** Why a referenced object gave no value: not there (optional or not), no access, or another error. */
@@ -153,7 +155,7 @@ function Value(props: { text: string; raw?: string }) {
 
 function SecretValue(props: { ctx: EnvCtx; name: string; key: string; optional: boolean }) {
   const [shown, setShown] = createSignal(false);
-  const res = useRef(props.ctx.load, () => "secrets", () => props.name, shown);
+  const res = useRef(() => props.ctx.load, () => "secrets", () => props.name, shown);
   const value = () => {
     const r = res();
     if (!r?.ok) return undefined;
@@ -179,7 +181,7 @@ function SecretValue(props: { ctx: EnvCtx; name: string; key: string; optional: 
 }
 
 function ConfigMapValue(props: { ctx: EnvCtx; name: string; key: string; optional: boolean }) {
-  const res = useRef(props.ctx.load, () => "configmaps", () => props.name, () => true);
+  const res = useRef(() => props.ctx.load, () => "configmaps", () => props.name, () => true);
   return (
     <Show when={res()} fallback={<span class="faint">…</span>}>
       {(r) => (
@@ -285,7 +287,7 @@ function VarRow(props: { ctx: EnvCtx; v: EnvVar; values: Map<string, string> }) 
 function FromGroup(props: { ctx: EnvCtx; from: EnvFrom; overridden: Set<string> }) {
   const secret = () => props.from.kind === "secret";
   const [shown, setShown] = createSignal(false);
-  const res = useRef(props.ctx.load, () => (secret() ? "secrets" : "configmaps"), () => props.from.name, () => !secret() || shown());
+  const res = useRef(() => props.ctx.load, () => (secret() ? "secrets" : "configmaps"), () => props.from.name, () => !secret() || shown());
   const keys = createMemo(() => {
     const r = res();
     if (!r?.ok) return [];
@@ -326,7 +328,7 @@ function FromGroup(props: { ctx: EnvCtx; from: EnvFrom; overridden: Set<string> 
                 const name = `${props.from.prefix}${k}`;
                 const valid = isEnvName(name);
                 return (
-                  <div class="env-row" classList={{ overridden: props.overridden.has(name) || !valid }}>
+                  <div class={["env-row", { overridden: props.overridden.has(name) || !valid }]}>
                     <span class="env-name mono" title={!valid ? `${name}: not a valid variable name, skipped` : props.overridden.has(name) ? `${name}: set by env below, which wins` : name}>
                       {name}
                     </span>

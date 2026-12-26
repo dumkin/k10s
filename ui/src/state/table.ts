@@ -1,4 +1,4 @@
-import { type Accessor, createComputed, createMemo, createRoot, createSignal, onCleanup, untrack } from "solid-js";
+import { type Accessor, createEffect, createMemo, createRoot, createSignal, onCleanup } from "solid-js";
 import type { Cell, Column } from "../lib/backend";
 import { age } from "../lib/format";
 import { isBoolean, isNumber, isObject, isString, persisted, recordOf } from "../lib/persist";
@@ -80,12 +80,12 @@ export function previewColumnWidth(col: string, width: number) {
 export function setColumnWidth(col: string, width: number) {
   const key = resourceKey();
   setResizing(null);
-  setWidths({ ...widths(), [key]: { ...widths()[key], [col]: Math.round(width) } });
+  setWidths((prev) => ({ ...prev, [key]: { ...prev[key], [col]: Math.round(width) } }));
 }
 
 export function setColumnVisible(col: string, visible: boolean) {
   const key = resourceKey();
-  setVisibility({ ...visibility(), [key]: { ...visibility()[key], [col]: visible } });
+  setVisibility((prev) => ({ ...prev, [key]: { ...prev[key], [col]: visible } }));
 }
 
 export function isColumnVisible(col: Column): boolean {
@@ -95,15 +95,20 @@ export function isColumnVisible(col: Column): boolean {
 export const sort: Accessor<SortState> = () => sorts()[resourceKey()] ?? DEFAULT_SORT[resourceKey()] ?? { col: "name", desc: false };
 
 export function toggleSort(col: string) {
-  const cur = sort();
-  setSorts({ ...sorts(), [resourceKey()]: cur.col === col ? { col, desc: !cur.desc } : { col, desc: false } });
+  const key = resourceKey();
+  setSorts((prev) => {
+    const cur = prev[key] ?? DEFAULT_SORT[key] ?? { col: "name", desc: false };
+    return { ...prev, [key]: { col, desc: cur.col === col && !cur.desc } };
+  });
 }
 
 export function toggleClusterHidden(cluster: string) {
-  const next = new Set(hiddenClusters());
-  if (next.has(cluster)) next.delete(cluster);
-  else next.add(cluster);
-  setHiddenClusters(next);
+  setHiddenClusters((prev) => {
+    const next = new Set(prev);
+    if (next.has(cluster)) next.delete(cluster);
+    else next.add(cluster);
+    return next;
+  });
 }
 
 /** Whether `cluster`'s rows are the only ones shown (of the selected clusters'). */
@@ -152,7 +157,8 @@ function haystack(r: UIRow): string {
 /** Tables at least this big filter once typing pauses for `FILTER_DEBOUNCE_MS` (each keystroke scans every row). */
 const FILTER_DEBOUNCE_ROWS = 10_000;
 const FILTER_DEBOUNCE_MS = 100;
-const [bigTable, setBigTable] = createSignal(false);
+// Consulted only on input. A size change by itself must never re-run the filter.
+let bigTable = false;
 
 /**
  * The filter in effect: `filter()` itself, or for a big table what it was when typing paused. The table and
@@ -161,11 +167,10 @@ const [bigTable, setBigTable] = createSignal(false);
 const shownFilter = createRoot(() => {
   const [shown, setShown] = createSignal(filter());
   let timer: ReturnType<typeof setTimeout> | undefined;
-  createComputed(() => {
-    const q = filter();
+  createEffect(filter, (q) => {
     clearTimeout(timer);
     // Clearing the filter is never put off.
-    if (!q || !untrack(bigTable)) setShown(q);
+    if (!q || !bigTable) setShown(q);
     else timer = setTimeout(() => setShown(q), FILTER_DEBOUNCE_MS);
   });
   return shown;
@@ -463,7 +468,7 @@ export function createTableModel(feed: ViewFeed) {
       .map((x) => ({ def: x, compute: (r: UIRow) => x.cell(r, own) }));
   });
 
-  const columns = createMemo<TableColumn[]>((prev) => {
+  const columns = createMemo<TableColumn[]>((prev = []) => {
     const key = resourceKey();
     const w = { ...widths()[key] };
     const live = resizing();
@@ -498,7 +503,7 @@ export function createTableModel(feed: ViewFeed) {
       return p && sameColumn(p, c) ? p : c;
     });
     return shared.length === prev.length && shared.every((c, i) => c === prev[i]) ? prev : shared;
-  }, []);
+  });
 
   const sortBy = createMemo<SortBy>(
     () => {
@@ -512,14 +517,11 @@ export function createTableModel(feed: ViewFeed) {
       const extra = extras().find((x) => x.def.id === col);
       if (extra) return { id: col, index: -1, kind: extra.def.kind, desc, cell: extra.compute };
       return { id: col, index: -1, kind: "", desc };
-    },
-    { id: "", index: -1, kind: "", desc: false },
-    { equals: sameSort },
-  );
+    }, { equals: sameSort });
 
   // Filtering this view waits for typing to pause when it is big (see `shownFilter`).
-  createComputed(() => setBigTable(feed.rows().length >= FILTER_DEBOUNCE_ROWS));
-  onCleanup(() => setBigTable(false));
+  createEffect(() => feed.rows().length >= FILTER_DEBOUNCE_ROWS, (big) => { bigTable = big; });
+  onCleanup(() => { bigTable = false; });
 
   /** Every row, in order. Filtering takes rows out of it: no sort when the filter changes. */
   const ordered = createMemo<Sorted | undefined>((prev) => sortRows(feed.rows(), sortBy(), prev));

@@ -1,4 +1,4 @@
-import { createEffect, createSignal, For, on, onCleanup, onMount, Show } from "solid-js";
+import { createEffect, createSignal, For, onSettled, Show } from "solid-js";
 
 /**
  * Chips on one line next to a name: as many as fit whole, then "+N" (the tooltip lists them all). A chip is
@@ -6,7 +6,7 @@ import { createEffect, createSignal, For, on, onCleanup, onMount, Show } from "s
  */
 export function ZoneChips(props: { zones: string[]; title?: string }) {
   let line!: HTMLSpanElement;
-  const [shown, setShown] = createSignal(props.zones.length);
+  const [shown, setShown] = createSignal(() => props.zones.length);
   // In the next frame: showing "+N" resizes the line being observed, which inside the observer's own callback
   // is a "ResizeObserver loop" error.
   let frame = 0;
@@ -16,16 +16,16 @@ export function ZoneChips(props: { zones: string[]; title?: string }) {
       setShown(fitOnFirstLine(line));
     });
   };
-  onMount(() => {
+  onSettled(() => {
     // Also when "+N" appears or goes: that changes the room left for the chips.
     const ro = new ResizeObserver(measure);
     ro.observe(line);
-    onCleanup(() => {
+    return () => {
       ro.disconnect();
       cancelAnimationFrame(frame);
-    });
+    };
   });
-  createEffect(on(() => props.zones.join(" "), measure, { defer: true }));
+  createEffect(() => props.zones.join(" "), measure, { defer: true });
   const more = () => props.zones.length - shown();
 
   return (

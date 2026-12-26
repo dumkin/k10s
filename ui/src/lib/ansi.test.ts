@@ -1,4 +1,4 @@
-import { createMemo, createRoot } from "solid-js";
+import { createMemo, createRoot, flush } from "solid-js";
 import { afterEach, describe, expect, it } from "vitest";
 import { contrast, LOG_BACKGROUND, MIN_CONTRAST, parseAnsi, type Segment, setAnsiTheme, stripAnsi } from "./ansi";
 
@@ -67,6 +67,7 @@ describe("parseAnsi", () => {
     expect(parseAnsi(`${E}[7;100mx`)[0]).toEqual({ text: "x", fg: "var(--ansi-8)" });
     for (const theme of ["dark", "light"] as const) {
       setAnsiTheme(theme);
+      flush();
       const fg = parseAnsi(`${E}[48;2;250;250;120;7mx`)[0];
       expect(fg.bg).toBeUndefined();
       expect(contrast(fg.fg!.match(/\d+/g)!.map(Number) as [number, number, number], LOG_BACKGROUND[theme])).toBeGreaterThanOrEqual(MIN_CONTRAST);
@@ -78,11 +79,12 @@ describe("parseAnsi", () => {
     const rgb = (css: string) => css.match(/\d+/g)!.map(Number) as [number, number, number];
     for (const theme of ["dark", "light"] as const) {
       setAnsiTheme(theme);
+      flush();
       for (let n = 16; n < 256; n++) expect(contrast(rgb(fgOf(`${E}[38;5;${n}mx`)), LOG_BACKGROUND[theme])).toBeGreaterThanOrEqual(MIN_CONTRAST);
       expect(contrast(rgb(fgOf(`${E}[38;2;255;255;255mx`)), LOG_BACKGROUND[theme])).toBeGreaterThanOrEqual(MIN_CONTRAST);
     }
     // Already readable colours are left alone.
-    setAnsiTheme("light");
+    flush(() => setAnsiTheme("light"));
     expect(fgOf(`${E}[38;2;0;0;160mx`)).toBe("rgb(0,0,160)");
   });
 
@@ -90,6 +92,7 @@ describe("parseAnsi", () => {
     const fg = createRoot(() => createMemo(() => parseAnsi(`${E}[38;5;226myellow`)[0].fg));
     const dark = fg();
     setAnsiTheme("light");
+    flush();
     expect(fg()).not.toBe(dark);
   });
 

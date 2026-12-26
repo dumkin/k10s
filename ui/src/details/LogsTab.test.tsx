@@ -1,4 +1,4 @@
-import { render } from "solid-js/web";
+import { render } from "@solidjs/web";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Column, LogMessage, LogSpec, LogTarget } from "../lib/backend";
 import { Tone } from "../lib/backend";

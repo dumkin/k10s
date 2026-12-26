@@ -1,4 +1,5 @@
-import { render } from "solid-js/web";
+import { flush } from "solid-js";
+import { render } from "@solidjs/web";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { comboLabel } from "../lib/hotkeys";
 import { settingsEdited, useFiles } from "../lib/persist";
@@ -25,26 +26,27 @@ afterEach(() => {
 
 describe("TitleBar", () => {
   it("closes a picker when the palette opens (⌘K / ⌘P from inside the picker)", () => {
-    setPickerOpen("clusters");
+    flush(() => setPickerOpen("clusters"));
     expect(document.querySelector(".picker-btn.open")).not.toBeNull();
-    setPaletteOpen({ query: "" });
+    flush(() => setPaletteOpen({ query: "" }));
     expect(pickerOpen()).toBeNull();
     expect(document.querySelector(".picker-btn.open")).toBeNull();
   });
 
   it("closes the palette when a picker opens (⌘⇧C / ⌘⇧N from the palette)", () => {
-    setPaletteOpen({ query: ":" });
-    setPickerOpen("namespaces");
+    flush(() => setPaletteOpen({ query: ":" }));
+    flush(() => setPickerOpen("namespaces"));
     expect(paletteOpen()).toBe(false);
     expect(pickerOpen()).toBe("namespaces");
     // Switching pickers keeps one open.
-    setPickerOpen("clusters");
+    flush(() => setPickerOpen("clusters"));
     expect(pickerOpen()).toBe("clusters");
   });
 
   it("opens a picker from its button", () => {
-    setPaletteOpen({ query: "" });
+    flush(() => setPaletteOpen({ query: "" }));
     document.querySelectorAll<HTMLButtonElement>(".picker-btn")[1].click();
+    flush();
     expect([pickerOpen(), paletteOpen()]).toEqual(["namespaces", false]);
   });
 
@@ -55,11 +57,11 @@ describe("TitleBar", () => {
     const shown = (b: HTMLButtonElement) => [b.dataset.hint, b.title, b.querySelector(".kbd")?.textContent];
     expect(shown(palette)).toEqual(["mod+k", `Command palette (${comboLabel("mod+k")})`, comboLabel("mod+k")]);
     expect(shown(clusters)).toEqual(["mod+shift+c", `Clusters (${comboLabel("mod+shift+c")})`, undefined]);
-    settingsEdited({ keys: { app: { palette: ["alt+p", "mod+k"], clusters: null } } }, null);
+    flush(() => settingsEdited({ keys: { app: { palette: ["alt+p", "mod+k"], clusters: null } } }, null));
     expect(shown(palette)).toEqual(["alt+p", `Command palette (${comboLabel("alt+p")})`, comboLabel("alt+p")]);
     // No key: none is named.
     expect(shown(clusters)).toEqual([undefined, "Clusters", undefined]);
-    settingsEdited({}, null);
+    flush(() => settingsEdited({}, null));
     expect(shown(palette)).toEqual(["mod+k", `Command palette (${comboLabel("mod+k")})`, comboLabel("mod+k")]);
   });
 });

@@ -1,5 +1,5 @@
-import { type Accessor, createEffect, createMemo, createSignal, For, type JSX, on, onCleanup, Show } from "solid-js";
-import { Portal } from "solid-js/web";
+import { type Accessor, createEffect, createMemo, createSignal, For, onCleanup, Show } from "solid-js";
+import { type JSX, Portal } from "@solidjs/web";
 import { type Binding, bindAll, comboLabel } from "../lib/hotkeys";
 import { Icon, type IconName } from "./Icon";
 import { Highlight } from "./Popover";
@@ -79,11 +79,7 @@ export function createRecentMenu(opts: RecentMenuOptions) {
     hide();
     opts.pick(entry);
   };
-  const forget = (entry: string) => {
-    opts.forget(entry);
-    if (!entries().length) hide();
-    else setIndex((i) => Math.min(i, entries().length - 1));
-  };
+  const forget = (entry: string) => opts.forget(entry);
   const move = (by: number) => {
     const n = entries().length;
     if (!n) return false;
@@ -93,20 +89,23 @@ export function createRecentMenu(opts: RecentMenuOptions) {
   };
 
   // Typing narrows what is shown (from all of them to those holding it): with none left, the menu goes.
-  createEffect(
-    on(
-      opts.text,
-      () => {
-        if (!mode()) return;
-        picked = false;
-        setMode("match");
-        if (!entries().length) return hide();
-        setIndex(0);
-        if (list?.scrollTop) list.scrollTop = 0;
-      },
-      { defer: true },
-    ),
-  );
+  createEffect(() => ({ text: opts.text(), mode: mode(), length: entries().length }), (next, prev) => {
+    if (!next.mode) return;
+    if (!next.length) {
+      // A click on the history icon may open an intentionally empty menu.
+      if (prev?.mode && (prev.length || prev.text !== next.text)) hide();
+      return;
+    }
+    if (next.text === prev?.text) {
+      // Forgetting an entry may remove the highlighted row.
+      setIndex((i) => Math.min(i, next.length - 1));
+      return;
+    }
+    picked = false;
+    setMode("match");
+    setIndex(0);
+    if (list?.scrollTop) list.scrollTop = 0;
+  }, { defer: true });
 
   /** A key in the field while the menu is hidden: a plain ↑ shows it. True: it took the key. */
   const keyDown = (e: KeyboardEvent) => {
@@ -218,10 +217,9 @@ export function createRecentMenu(opts: RecentMenuOptions) {
               {(entry, i) => (
                 <div
                   id={`${listId}-${i()}`}
-                  class="opt"
                   role="option"
-                  aria-selected={i() === index()}
-                  classList={{ hl: i() === index() }}
+                  aria-selected={i() === index() ? "true" : "false"}
+                  class={["opt", { hl: i() === index() }]}
                   title={entry}
                   // A real move of the pointer, not the list scrolling under it.
                   onMouseMove={(e) => {
@@ -284,11 +282,11 @@ export function createRecentMenu(opts: RecentMenuOptions) {
     Button: (p: { icon: IconName; size: number }) => (
       <button
         class="recent-btn"
-        tabIndex={-1}
+        tabindex={-1}
         title={`${opts.title} (${comboLabel("arrowup")})`}
         aria-label={opts.title}
         aria-haspopup="listbox"
-        aria-expanded={mode() !== null}
+        aria-expanded={mode() !== null ? "true" : "false"}
         onMouseDown={(e) => {
           e.preventDefault();
           opts.input()?.focus();

@@ -1,7 +1,7 @@
-import { type Accessor, createRoot, createSignal } from "solid-js";
-import { render } from "solid-js/web";
-import { createStore } from "solid-js/store";
+import { type Accessor, createRoot, createSignal, createStore, flush } from "solid-js";
+import { render } from "@solidjs/web";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { advance, dispatch } from "../test/turn";
 
 // The engine, as far as the Retry and Reconnect of error screens go.
 const engine = vi.hoisted(() => ({ connect: vi.fn(), reconnect: vi.fn() }));
@@ -51,14 +51,15 @@ function mount(notices: Record<string, string>, rows: ViewFeed["rows"] = () => [
   };
   const root = document.createElement("div");
   document.body.append(root);
-  dispose = createRoot((d) => {
+  const stop = createRoot((d) => {
     model = createTableModel(feed);
-    const unmount = render(() => <ResourceTable feed={feed} model={model} title="Widgets" onContextMenu={() => {}} />, root);
-    return () => {
-      unmount();
-      d();
-    };
+    return d;
   });
+  const unmount = render(() => <ResourceTable feed={feed} model={model} title="Widgets" onContextMenu={() => {}} />, root);
+  dispose = () => {
+    unmount();
+    stop();
+  };
   return model;
 }
 
@@ -86,14 +87,14 @@ describe("ResourceTable", () => {
       const width = () => model.columns().find((c) => c.id === "pc_ready_status")!.width;
       const start = width();
       const handle = [...document.querySelectorAll(".th")].find((el) => el.textContent === "Ready")!.querySelector(".col-resize")!;
-      handle.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true, clientX: 500 }));
-      for (let x = 501; x <= 540; x++) window.dispatchEvent(new MouseEvent("mousemove", { clientX: x, buttons: 1 }));
+      dispatch(handle, new MouseEvent("mousedown", { bubbles: true, cancelable: true, clientX: 500 }));
+      for (let x = 501; x <= 540; x++) dispatch(window, new MouseEvent("mousemove", { clientX: x, buttons: 1 }));
       expect(width()).toBe(start);
-      vi.advanceTimersToNextFrame();
+      flush(() => vi.advanceTimersToNextFrame());
       expect(width()).toBe(start + 40);
-      window.dispatchEvent(new MouseEvent("mousemove", { clientX: 560, buttons: 1 }));
-      window.dispatchEvent(new MouseEvent("mouseup", { clientX: 560 }));
-      vi.advanceTimersByTime(100);
+      dispatch(window, new MouseEvent("mousemove", { clientX: 560, buttons: 1 }));
+      dispatch(window, new MouseEvent("mouseup", { clientX: 560 }));
+      advance(100);
       expect(width()).toBe(start + 60);
       expect(model.sorted()).toBe(sorted);
       expect(save.mock.calls.filter(([key]) => key === "k10s:colWidths")).toHaveLength(1);
@@ -113,8 +114,8 @@ describe("⌥-click on a cell", () => {
   let copied: string[] = [];
   const cell = (row: number, col: string) => document.querySelectorAll(".tr")[row].querySelector(`[data-col="${col}"]`)!;
   /** Dispatches a mouse event; false when its default action was prevented. */
-  const mouse = (type: string, el: Element, init: MouseEventInit = {}) => el.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, button: 0, ...init }));
-  const key = (type: string, init: KeyboardEventInit, target: EventTarget = window) => target.dispatchEvent(new KeyboardEvent(type, { bubbles: true, ...init }));
+  const mouse = (type: string, el: Element, init: MouseEventInit = {}) => dispatch(el, new MouseEvent(type, { bubbles: true, cancelable: true, button: 0, ...init }));
+  const key = (type: string, init: KeyboardEventInit, target: EventTarget = window) => dispatch(target, new KeyboardEvent(type, { bubbles: true, ...init }));
   const copyCells = () => document.querySelector(".table")!.classList.contains("copy-cells");
 
   beforeEach(() => {
@@ -243,12 +244,12 @@ describe("⌥-click on a cell", () => {
     expect(copyCells()).toBe(false);
     // Leaving the window, or hiding it, no keyup comes.
     key("keydown", { key: "Alt", altKey: true });
-    window.dispatchEvent(new Event("blur"));
+    dispatch(window, new Event("blur"));
     expect(copyCells()).toBe(false);
     key("keydown", { key: "Alt", altKey: true });
     Object.defineProperty(document, "visibilityState", { configurable: true, get: () => "hidden" });
     try {
-      document.dispatchEvent(new Event("visibilitychange"));
+      dispatch(document, new Event("visibilitychange"));
     } finally {
       Reflect.deleteProperty(document, "visibilityState");
     }
@@ -280,8 +281,10 @@ describe("the no access screen", () => {
     ]);
     setSelectedClustersRaw(["prod-eu-z1", "prod-eu-z2"]);
     clearNamespaceMemory();
+    flush();
     for (const n of ["ledger", "payments", "checkout"]) rememberNamespaces([n]);
     setNamespaces(["billing"]);
+    flush();
     mount({}, () => [], { "prod-eu-z1|billing": forbidden("prod-eu-z1", "billing"), "prod-eu-z2|billing": forbidden("prod-eu-z2", "billing") });
 
     expect(document.querySelector(".access-cta h3")?.textContent).toBe("No access to widgets in billing");
@@ -296,10 +299,12 @@ describe("the no access screen", () => {
     expect(remembered()).toEqual(["checkout", "ledger"]);
 
     document.querySelector<HTMLButtonElement>('.cta-remembered .chip-x[aria-label="Forget ledger"]')!.click();
+    flush();
     expect(remembered()).toEqual(["checkout"]);
     expect(rememberedNamespaces()).toEqual(["checkout", "payments"]);
 
     document.querySelector<HTMLButtonElement>(".cta-remembered .chip-open")!.click();
+    flush();
     expect(namespaces()).toEqual(["checkout"]);
   });
 
@@ -307,7 +312,7 @@ describe("the no access screen", () => {
     const settle = () => new Promise((r) => setTimeout(r, 0));
     const [loading, setLoading] = createSignal(false);
     const reload = async () => {
-      setLoading(true);
+      flush(() => setLoading(true));
       setLoading(false);
       await settle();
     };
@@ -317,6 +322,7 @@ describe("the no access screen", () => {
     document.body.append(search);
     search.focus();
     setPickerOpen("clusters");
+    flush();
     mount({}, () => [], { "prod-eu-z1|": { ...forbidden("prod-eu-z1", ""), ns: null } }, loading);
     await settle();
     expect(document.querySelector(".access-cta h3")?.textContent).toBe("No cluster-wide access to widgets");
@@ -326,12 +332,12 @@ describe("the no access screen", () => {
     expect(document.activeElement).toBe(search);
 
     // Nothing else has the keyboard: the namespace field takes it.
-    setPickerOpen(null);
+    flush(() => setPickerOpen(null));
     search.blur();
     await reload();
     expect(document.activeElement).toBe(field());
     field().value = "ledger";
-    field().dispatchEvent(new InputEvent("input", { bubbles: true }));
+    dispatch(field(), new InputEvent("input", { bubbles: true }));
     // A reconnect reloads the view: what was typed stays.
     await reload();
     expect([field().value, document.activeElement]).toEqual(["ledger", field()]);
@@ -359,12 +365,12 @@ describe("error screens", () => {
     engine.reconnect.mockReset().mockImplementation(async (c: string) => info(c));
     setContexts(clusters.map((name) => ({ name, cluster: name, auth: "exec: kubelogin", namespace: name.startsWith("acme-prod-db") ? "payments" : null })));
     setSelectedClustersRaw(["acme-prod-db-z1", "legacy-onprem"]);
-    setClusterStatus("acme-prod-db-z1", { state: "connected", info: info("acme-prod-db-z1") });
+    setClusterStatus((draft) => { draft["acme-prod-db-z1"] = { state: "connected", info: info("acme-prod-db-z1") }; });
     // Unreachable: its connection failed.
-    setClusterStatus("legacy-onprem", { state: "error", message: timeout("legacy-onprem") });
+    setClusterStatus((draft) => { draft["legacy-onprem"] = { state: "error", message: timeout("legacy-onprem") }; });
   });
   afterEach(() => {
-    for (const c of clusters) setClusterStatus(c, undefined!);
+    for (const c of clusters) setClusterStatus((draft) => { delete draft[c]; });
     clearNamespaceMemory();
     setNamespaces([]);
     setSelectedClustersRaw([]);
@@ -397,18 +403,20 @@ describe("error screens", () => {
     });
     const [rows, setRows] = createSignal<ReturnType<ViewFeed["rows"]>>([]);
     mount({}, rows, statuses, () => true);
-    vi.advanceTimersByTime(120);
+    advance(120);
     expect(heading()).toBe("No cluster-wide access to widgets on acme-prod-db-z1");
     expect(document.querySelector(".cta-waiting")?.textContent).toBe("Waiting for legacy-onprem…");
-    setStatuses("legacy-onprem|", unreachable("legacy-onprem"));
+    setStatuses((draft) => { draft["legacy-onprem|"] = unreachable("legacy-onprem"); });
+    flush();
     expect(document.querySelector(".cta-waiting")).toBeNull();
     expect(button("Retry")).toBeDefined();
     setRows([{ key: "legacy-onprem/w-1", cl: "legacy-onprem", u: "w-1", n: "w-1", ns: "default", rv: "1", t: 0, s: Tone.Ok, c: [["True", Tone.Ok]] }]);
+    flush();
     expect(document.querySelector(".table-empty")).toBeNull();
   });
 
   it("is as it was when every cluster may not list across namespaces", () => {
-    setSelectedClustersRaw(["acme-prod-db-z1", "acme-prod-db-z2"]);
+    flush(() => setSelectedClustersRaw(["acme-prod-db-z1", "acme-prod-db-z2"]));
     mount({}, () => [], { "acme-prod-db-z1|": clusterScope("acme-prod-db-z1"), "acme-prod-db-z2|": clusterScope("acme-prod-db-z2") });
     expect(heading()).toBe("No cluster-wide access to widgets");
     expect(document.querySelector(".cta-others, .cta-waiting, .cta-actions")).toBeNull();
@@ -416,7 +424,8 @@ describe("error screens", () => {
 
   it("says what could not be loaded, with Reconnect where credentials failed and Retry for the rest", async () => {
     setSelectedClustersRaw(["acme-prod-db-z1", "legacy-onprem", "acme-stage"]);
-    setClusterStatus("acme-stage", { state: "connected", info: info("acme-stage") });
+    setClusterStatus((draft) => { draft["acme-stage"] = { state: "connected", info: info("acme-stage") }; });
+    flush();
     mount({}, () => [], {
       "acme-prod-db-z1|": failure("acme-prod-db-z1", "Unauthorized: credentials are missing or expired (Unauthorized)", { code: 401, reason: "Unauthorized" }),
       "legacy-onprem|": unreachable("legacy-onprem"),
@@ -430,11 +439,13 @@ describe("error screens", () => {
     ]);
 
     button("Reconnect")!.click();
+    flush();
     expect([button("Reconnect")!.disabled, button("Retry")!.disabled]).toEqual([true, true]);
     await vi.waitFor(() => expect(button("Retry")!.disabled).toBe(false));
     expect(engine.reconnect.mock.calls).toEqual([["acme-prod-db-z1"]]);
 
     button("Retry")!.click();
+    flush();
     await vi.waitFor(() => expect(button("Retry")!.disabled).toBe(false));
     // The unreachable one connects again as it was; the connected one reconnects, which restarts its watches now.
     expect(engine.connect.mock.calls).toEqual([["legacy-onprem"]]);
@@ -443,7 +454,8 @@ describe("error screens", () => {
 
   it("offers Reconnect for a connection that failed for its credentials", () => {
     const message = 'cluster "legacy-onprem": auth plugin `kubelogin` did not finish within 90s (waiting for a login?). Run it in a terminal to see why, then reconnect';
-    setClusterStatus("legacy-onprem", { state: "error", message });
+    setClusterStatus((draft) => { draft["legacy-onprem"] = { state: "error", message }; });
+    flush();
     mount({}, () => [], { "legacy-onprem|": failure("legacy-onprem", message) });
     expect(document.querySelector(".error-list")?.textContent).toContain("legacy-onprem — Sign-in failed: ");
     expect([button("Reconnect"), button("Retry")].map((b) => !!b)).toEqual([true, false]);

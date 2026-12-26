@@ -1,4 +1,4 @@
-import { createEffect, createMemo, createSignal, For, on, Show } from "solid-js";
+import { createEffect, createMemo, createSignal, For, Show } from "solid-js";
 import { Icon } from "../components/Icon";
 import { backend, errorMessage, type HelmRelease } from "../lib/backend";
 import { age, dateTime } from "../lib/format";
@@ -89,16 +89,16 @@ export function ValuesTab(props: DetailProps) {
   const [computed, setComputed] = createSignal(false);
   // Shown for this release only: the next one selected starts hidden again (j/k, a sticky tab).
   const [shown, setShown] = createSignal(false);
-  createEffect(on(() => `${props.row.cl}/${props.row.ns}/${props.row.n}`, () => setShown(false), { defer: true }));
+  createEffect(() => `${props.row.cl}/${props.row.ns}/${props.row.n}`, () => { setShown(false); }, { defer: true });
   const text = () => (computed() ? rel.value()?.computed : rel.value()?.values) ?? "";
   return (
     <>
       <div class="toolbar">
         <div class="seg">
-          <button class="btn sm ghost" classList={{ on: !computed() }} onClick={() => setComputed(false)} title="The values given at install or upgrade">
+          <button class={["btn sm ghost", { on: !computed() }]} onClick={() => setComputed(false)} title="The values given at install or upgrade">
             Given
           </button>
-          <button class="btn sm ghost" classList={{ on: computed() }} onClick={() => setComputed(true)} title="Those over the chart's defaults: what the templates were rendered with">
+          <button class={["btn sm ghost", { on: computed() }]} onClick={() => setComputed(true)} title="Those over the chart's defaults: what the templates were rendered with">
             All (with defaults)
           </button>
         </div>
@@ -186,7 +186,7 @@ export function HistoryTab(props: DetailProps) {
           <tbody>
             <For each={rel.value()?.history ?? []}>
               {(h) => (
-                <tr classList={{ sel: base() === h.revision }} onClick={() => h.revision !== current() && setPicked(h.revision)} title={h.revision === current() ? "The current revision" : "Compare with the current revision"}>
+                <tr class={{ sel: base() === h.revision }} onClick={() => h.revision !== current() && setPicked(h.revision)} title={h.revision === current() ? "The current revision" : "Compare with the current revision"}>
                   <td class="mono">{h.revision}</td>
                   <td>
                     <span class={`badge ${statusTone(h.status)}`}>{h.status}</span>
@@ -225,10 +225,10 @@ export function HistoryTab(props: DetailProps) {
           </Show>
         </span>
         <div class="seg">
-          <button class="btn sm ghost" classList={{ on: what() === "manifest" }} onClick={() => setWhat("manifest")}>
+          <button class={["btn sm ghost", { on: what() === "manifest" }]} onClick={() => setWhat("manifest")}>
             Manifest
           </button>
-          <button class="btn sm ghost" classList={{ on: what() === "values" }} onClick={() => setWhat("values")} title="The values given (they may hold secrets)">
+          <button class={["btn sm ghost", { on: what() === "values" }]} onClick={() => setWhat("values")} title="The values given (they may hold secrets)">
             Values
           </button>
         </div>

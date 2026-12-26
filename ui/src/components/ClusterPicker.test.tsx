@@ -1,5 +1,7 @@
-import { render } from "solid-js/web";
+import { flush } from "solid-js";
+import { render } from "@solidjs/web";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { dispatch } from "../test/turn";
 import type { ClusterInfo } from "../lib/backend";
 
 const engine = vi.hoisted(() => ({ connect: vi.fn() }));
@@ -31,7 +33,7 @@ beforeEach(() => {
   engine.connect.mockReset().mockImplementation(async (name: string) => info(name));
   setContexts(["acme-dev", "prod-eu-z1", "prod-eu-z2", "prod-eu-z3", "stage-us"].map(ctx));
   setSelectedClustersRaw(["stage-us"]);
-  setClusterStatus("stage-us", { state: "connected", info: info("stage-us") });
+  setClusterStatus((draft) => { draft["stage-us"] = { state: "connected", info: info("stage-us") }; });
   setRecentClusters(["stage-us"]);
   setSavedSets([]);
 });
@@ -53,8 +55,8 @@ const shown = () =>
   [...document.querySelectorAll(".pop-list .pop-group, .pop-list .opt")].map((el) => (el.classList.contains("pop-group") ? `[${el.textContent}]` : (el.querySelector(".ellipsis")?.textContent ?? "")));
 const row = (name: string) => [...document.querySelectorAll<HTMLButtonElement>(".pop-list .opt")].find((el) => el.querySelector(".ellipsis")?.textContent === name)!;
 const highlighted = () => document.querySelector(".pop-list .opt.hl .ellipsis")?.textContent;
-const key = (k: string, init: KeyboardEventInit = {}) => document.querySelector(".pop-search input")!.dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true, ...init }));
-const click = (el: Element) => el.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, detail: 1 }));
+const key = (k: string, init: KeyboardEventInit = {}) => dispatch(document.querySelector(".pop-search input")!, new KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true, ...init }));
+const click = (el: Element) => dispatch(el, new MouseEvent("click", { bubbles: true, cancelable: true, detail: 1 }));
 
 describe("ClusterPicker", () => {
   const before = ["[Zone groups]", "prod-eu", "[Recent]", "stage-us", "[All contexts]", "acme-dev", "prod-eu-z1", "prod-eu-z2", "prod-eu-z3"];
@@ -100,6 +102,7 @@ describe("ClusterPicker", () => {
     for (let i = 0; i < 4; i++) key("ArrowDown");
     expect(highlighted()).toBe("prod-eu-z2");
     saveClusterSet("all of prod-eu", ["prod-eu-z1", "prod-eu-z2", "prod-eu-z3"]);
+    flush();
     expect(shown()).toEqual(["[Saved sets]", "all of prod-eu", ...before]);
     expect(highlighted()).toBe("prod-eu-z2");
     key("Enter");
@@ -119,7 +122,7 @@ describe("ClusterPicker", () => {
     key("ArrowDown");
     const input = document.querySelector<HTMLInputElement>(".pop-search input")!;
     input.value = "z2";
-    input.dispatchEvent(new InputEvent("input", { bubbles: true }));
+    dispatch(input, new InputEvent("input", { bubbles: true }));
     expect(shown()).toEqual(["[Contexts]", "prod-eu-z2"]);
     expect(highlighted()).toBe("prod-eu-z2");
     key("Enter");

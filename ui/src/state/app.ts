@@ -1,4 +1,4 @@
-import { createEffect, createRoot, on, onCleanup } from "solid-js";
+import { createEffect, createRoot, onCleanup } from "solid-js";
 import { backend, errorMessage, isTauri } from "../lib/backend";
 import { installGlobalErrorHandlers } from "../lib/errors";
 import { bindAll, installHotkeys, isMac } from "../lib/hotkeys";
@@ -24,33 +24,30 @@ import { initViews } from "./views";
 
 /** Wires global state, engine subscriptions and shortcuts. Call once, after the backend is ready. */
 export function initApp(): () => void {
-  return createRoot((dispose) => {
+  const stop = createRoot((dispose) => {
     if (isTauri && isMac) document.documentElement.classList.add("mac");
     installGlobalErrorHandlers();
     startWatchdog();
 
     // The first one is the theme the page opened with (set before the first paint, see index.html): no fade.
     let themed = false;
-    createEffect(() => {
-      applyTheme(themePref(), themed);
+    createEffect(themePref, (preference) => {
+      applyTheme(preference, themed);
       themed = true;
     });
     // The window follows the zoom the settings hold: ⌘+ / ⌘−, the settings window, an edit of the file. (It opened at
     // it already; the browser mock zooms with CSS.)
-    createEffect(
-      on(uiZoom, (zoom) =>
-        backend()
-          .setZoom(zoom)
-          .catch((e) => toast("error", "Could not zoom", errorMessage(e))),
-      ),
-    );
+    createEffect(uiZoom, (zoom) => {
+      backend()
+        .setZoom(zoom)
+        .catch((e) => toast("error", "Could not zoom", errorMessage(e)));
+    });
     window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => applyTheme(themePref(), true));
     startClock();
 
-    listenEngineEvents();
+    onCleanup(listenEngineEvents());
     onCleanup(startWakeDetector());
     void loadContexts();
-    createEffect(on(selectedClusters, (clusters) => clusters.forEach((c) => void ensureConnected(c))));
     // The engine owns the settings (read-only mode included); the UI mirrors them.
     void loadSettings();
     reportUnreadableSettings();
@@ -68,7 +65,7 @@ export function initApp(): () => void {
     onCleanup(startUpdates());
 
     // What the user did recently, attached to freeze reports in the log.
-    const trail = <T,>(source: () => T, text: (v: T) => string) => createEffect(on(source, (v) => breadcrumb(text(v)), { defer: true }));
+    const trail = <T,>(source: () => T, text: (v: T) => string) => createEffect(source, (v) => { breadcrumb(text(v)); }, { defer: true });
     trail(pickerOpen, (p) => (p ? `opened ${p} picker` : "closed picker"));
     trail(paletteOpen, (p) => (p ? "opened palette" : "closed palette"));
     trail(settingsOpen, (s) => (s ? `opened settings: ${s}` : "closed settings"));
@@ -84,17 +81,11 @@ export function initApp(): () => void {
     onCleanup(installKeyHints());
     const free = () => !dialog();
     // The palette or a picker takes over from the shortcuts sheet and the settings.
-    createEffect(
-      on(
-        [paletteOpen, pickerOpen],
-        ([palette, picker]) => {
-          if (!palette && !picker) return;
-          setHelpOpen(false);
-          setSettingsOpen(false);
-        },
-        { defer: true },
-      ),
-    );
+    createEffect(() => [paletteOpen(), pickerOpen()] as const, ([palette, picker]) => {
+      if (!palette && !picker) return;
+      setHelpOpen(false);
+      setSettingsOpen(false);
+    }, { defer: true });
     bindAll([
       { id: "app.palette", inInputs: true, inTerminal: isMac, priority: 50, when: free, run: () => void setPaletteOpen(paletteOpen() ? false : { query: "" }) },
       { id: "app.palette-new", inInputs: true, inTerminal: isMac, priority: 50, when: free, run: () => void setPaletteOpen({ query: "" }) },
@@ -114,4 +105,9 @@ export function initApp(): () => void {
 
     return dispose;
   });
+  // Start the saved selection once, alongside context discovery. Connection
+  // attempts write to the store and belong outside the reactive root.
+  // Subsequent selections connect in setSelectedClusters.
+  for (const cluster of selectedClusters()) void ensureConnected(cluster);
+  return stop;
 }

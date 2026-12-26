@@ -1,4 +1,5 @@
-import { type Accessor, createMemo, createResource, createSignal, For, Index, type JSX, Show } from "solid-js";
+import { type Accessor, createEffect, createMemo, createSignal, For, Show } from "solid-js";
+import { type JSX } from "@solidjs/web";
 import { Icon } from "../components/Icon";
 import { backend, type ObjectRef } from "../lib/backend";
 import { age, dateTime, parseTime } from "../lib/format";
@@ -8,35 +9,28 @@ import { copyText, now } from "../state/ui";
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export type K8sObject = Record<string, any>;
 
-type Outcome<T> = { ok: true; value: T } | { ok: false; error: unknown };
-
 /**
- * `createResource` that never enters the error state. Solid resources re-throw their error from
- * `.latest`/`()` reads, which would escape into the render cycle; here failures are values instead,
- * and the last good value stays visible while a refresh fails (e.g. the object was just deleted).
+ * A read that keeps the last good value while loading or after failure (e.g. an object just deleted).
+ * Each panel updates independently: a slow cluster must not hold navigation or another panel's reads.
  */
 export function createSafeResource<S, T>(source: () => S | false | null | undefined, fetch: (s: S) => Promise<T>) {
-  let last: T | undefined;
-  const [res, { refetch }] = createResource(source, async (s): Promise<Outcome<T>> => {
-    try {
-      return { ok: true, value: await fetch(s) };
-    } catch (error) {
-      return { ok: false, error };
-    }
+  const [value, setValue] = createSignal<T>();
+  const [error, setError] = createSignal<unknown>();
+  const [loading, setLoading] = createSignal(false);
+  const [revision, setRevision] = createSignal(0);
+  const input = createMemo(source);
+  createEffect(() => [input(), revision()] as const, ([s]) => {
+    if (s === false || s == null) { setLoading(false); return; }
+    let cancelled = false;
+    setLoading(true);
+    setError(undefined);
+    void (async () => fetch(s))().then(
+      (next) => { if (!cancelled) { setValue(() => next); setLoading(false); } },
+      (failure) => { if (!cancelled) { setError(() => failure); setLoading(false); } },
+    );
+    return () => { cancelled = true; };
   });
-  return {
-    value: (): T | undefined => {
-      const r = res.latest;
-      if (r?.ok) last = r.value;
-      return last;
-    },
-    error: (): unknown => {
-      const r = res.latest;
-      return r && !r.ok ? r.error : undefined;
-    },
-    loading: () => res.loading,
-    refetch,
-  };
+  return { value, error, loading, refetch: () => setRevision((n) => n + 1) };
 }
 
 /**
@@ -46,7 +40,7 @@ export function createSafeResource<S, T>(source: () => S | false | null | undefi
 export function useObject(target: Accessor<ObjectRef>, rv: Accessor<string>) {
   // Read for what the target and version say, not for the objects saying it: a row sent again as it was reads nothing.
   // Without a version (an aggregated API may give none), only a new row can tell that the object changed.
-  const read = createMemo(() => ({ ...target(), rv: rv() }), undefined, { equals: (a, b) => a.rv !== "" && sameFields(a, b) });
+  const read = createMemo(() => ({ ...target(), rv: rv() }), { equals: (a, b) => a.rv !== "" && sameFields(a, b) });
   const obj = createSafeResource(read, async ({ rv: _rv, ...t }): Promise<K8sObject> => {
     const next = (await backend().getObject(t)) as K8sObject;
     // Kept against what shows (`obj` is there once the read is back): only the last read asked for is shown, and
@@ -90,14 +84,14 @@ export function Section(props: { title: JSX.Element; children: JSX.Element; acti
 export function KV(props: { items: [string, JSX.Element | string | number | null | undefined][] }) {
   return (
     <dl class="kv">
-      <Index each={props.items.filter(([, v]) => v !== undefined && v !== null && v !== "")}>
+      <For keyed={false} each={props.items.filter(([, v]) => v !== undefined && v !== null && v !== "")}>
         {(item) => (
           <>
             <dt>{item()[0]}</dt>
             <dd>{item()[1]}</dd>
           </>
         )}
-      </Index>
+      </For>
     </dl>
   );
 }

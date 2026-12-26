@@ -1,4 +1,4 @@
-import { createEffect, createMemo, createSignal, For, on, onCleanup, onMount, Show } from "solid-js";
+import { createEffect, createMemo, createSignal, For, onSettled, Show } from "solid-js";
 import { Icon } from "../components/Icon";
 import { backend, errorMessage } from "../lib/backend";
 import { type Binding, bindAll, withKeys } from "../lib/hotkeys";
@@ -16,7 +16,7 @@ export function YamlTab(props: DetailProps) {
   const [managed, setManaged] = createSignal(false);
   // Off for every object anew: revealing one Secret must not reveal the next one shown (j/k, a sticky tab).
   const [reveal, setReveal] = createSignal(false);
-  createEffect(on(() => `${props.target.cluster}/${props.target.resource}/${props.target.namespace ?? ""}/${props.target.name}`, () => setReveal(false), { defer: true }));
+  createEffect(() => `${props.target.cluster}/${props.target.resource}/${props.target.namespace ?? ""}/${props.target.name}`, () => { setReveal(false); }, { defer: true });
   const yaml = createSafeResource(
     () => ({ target: props.target, rv: props.row.rv, managed: managed(), reveal: isSecret(props) && reveal() }),
     async ({ target, managed, reveal }) => ({ yaml: await backend().getYaml(target, managed, reveal), revealed: reveal }),
@@ -30,7 +30,7 @@ export function YamlTab(props: DetailProps) {
   const text = () => shown() ?? "";
   // The panel keeps showing the previous object until the text is here (or could not be read).
   const ready = deferReady();
-  createEffect(() => (yaml.value() || yaml.error()) && ready());
+  createEffect(() => yaml.value() || yaml.error(), (loaded) => { loaded && ready(); });
   const lines = createMemo(() => {
     const l = text().split("\n");
     if (l.length && l[l.length - 1] === "") l.pop();
@@ -59,10 +59,9 @@ export function YamlTab(props: DetailProps) {
     return out;
   });
   let api: { scrollToLine(i: number): void } | undefined;
-  createEffect(on(query, () => setCurrent(0)));
-  createEffect(() => {
-    const m = matches();
-    if (m.length) api?.scrollToLine(m[Math.min(current(), m.length - 1)]);
+  createEffect(query, () => { setCurrent(0); });
+  createEffect(() => [matches(), current()] as const, ([m, index]) => {
+    if (m.length) api?.scrollToLine(m[Math.min(index, m.length - 1)]);
   });
   const step = (d: number) => {
     const n = matches().length;
@@ -72,7 +71,7 @@ export function YamlTab(props: DetailProps) {
 
   // While the details have the keyboard (full view, or focus in them): / finds, n / N go through the matches.
   let findEl: HTMLInputElement | undefined;
-  onMount(() => {
+  onSettled(() => {
     const focusFind = () => {
       findEl?.focus();
       findEl?.select();
@@ -81,8 +80,7 @@ export function YamlTab(props: DetailProps) {
       if (!matches().length) return false;
       step(d);
     };
-    onCleanup(
-      bindAll(
+    return bindAll(
         (
           [
             { id: "yaml.find", inInputs: true, run: focusFind },
@@ -90,8 +88,7 @@ export function YamlTab(props: DetailProps) {
             { id: "yaml.previous-match", run: go(-1) },
           ] satisfies Binding[]
         ).map((b) => ({ ...b, when: detailsHaveKeyboard })),
-      ),
-    );
+      );
   });
 
   const renderLine = (i: number) => {
@@ -155,9 +152,8 @@ export function YamlTab(props: DetailProps) {
         </Show>
         <Show when={isSecret(props)}>
           <button
-            class="btn sm ghost"
-            classList={{ on: reveal() }}
-            aria-pressed={reveal()}
+            class={["btn sm ghost", { on: reveal() }]}
+            aria-pressed={reveal() ? "true" : "false"}
             onClick={() => setReveal(!reveal())}
             title={reveal() ? "Hide the Secret's values again" : "Show the Secret's values (data, stringData, last-applied-configuration)"}
           >
@@ -165,7 +161,7 @@ export function YamlTab(props: DetailProps) {
             {reveal() ? "Hide values" : "Reveal values"}
           </button>
         </Show>
-        <button class="btn sm ghost" classList={{ on: managed() }} onClick={() => setManaged(!managed())} title="Include metadata.managedFields">
+        <button class={["btn sm ghost", { on: managed() }]} onClick={() => setManaged(!managed())} title="Include metadata.managedFields">
           managedFields
         </button>
         <button class="btn sm ghost icon" title="Reload" onClick={() => void yaml.refetch()}>

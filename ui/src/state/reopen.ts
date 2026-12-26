@@ -1,4 +1,4 @@
-import { createEffect, on, onCleanup } from "solid-js";
+import { createEffect, createSignal, onSettled } from "solid-js";
 import { isObject, isString, load, save } from "../lib/persist";
 import { breadcrumb } from "../lib/watchdog";
 import { selectedClusters } from "./clusters";
@@ -46,33 +46,41 @@ export function initReopen() {
   const saved = load<OpenObject | null>(OPEN_OBJECT_KEY, null, isOpenObject);
   // Only in the view k10s restored: unlike `reveal`, no other resource, no namespace opened for it, no history entry.
   const waiting = saved && fitsView(saved, { resource: resourceKey(), clusters: selectedClusters(), namespaces: namespaces() }) ? saved : null;
+  // The initial effect sees the closed details before onSettled's writes land.
+  // Do not save that transient state over the object we are trying to restore.
+  const [starting, setStarting] = createSignal(!!waiting);
   if (waiting) {
     breadcrumb(`reopening ${waiting.resource} ${waiting.namespace ? `${waiting.namespace}/` : ""}${waiting.name} on ${waiting.tab}`);
     // `initViews` opens it once its row shows up.
-    setPendingReveal(waiting);
+    onSettled(() => {
+      setPendingReveal(waiting);
+      setStarting(false);
+    });
   }
   const restoring = () => waiting !== null && pendingReveal() === waiting;
 
   // It may never show up (deleted meanwhile): given up once the table loaded without it. Not after a fixed time, as
   // `reveal` does: the first list of a big table can take longer.
-  createEffect(
-    on(mainView.loading, (loading) => {
-      if (loading || !restoring()) return;
-      const t = setTimeout(() => restoring() && setPendingReveal(null), REOPEN_GRACE_MS);
-      onCleanup(() => clearTimeout(t));
-    }),
-  );
+  createEffect(() => [mainView.loading(), restoring()] as const, ([loading, pending]) => {
+    if (loading || !pending) return;
+    const t = setTimeout(() => restoring() && setPendingReveal(null), REOPEN_GRACE_MS);
+    return () => clearTimeout(t);
+  });
 
   // What the person picks meanwhile wins: the object showing up later must not take the selection from them.
-  createEffect(on([selectedKey, detailsOpen], ([key, open]) => (key !== null || open) && restoring() && setPendingReveal(null), { defer: true }));
+  createEffect(() => [selectedKey(), detailsOpen(), restoring()] as const, ([key, open, pending], prev) => {
+    if (pending && (key !== null || open) && (key !== prev?.[0] || open !== prev?.[1])) setPendingReveal(null);
+  }, { defer: true });
 
   let last = JSON.stringify(saved);
   createEffect(() => {
     // While the object is awaited, the details are closed only because it has not shown up yet.
-    if (restoring()) return;
+    if (starting() || restoring()) return;
     mainView.version();
     const key = selectedKey();
     const open = openObjectOf({ open: detailsOpen(), key, row: key ? mainView.rowByKey(key) : undefined, resource: resourceKey(), tab: detailsTab() });
+    return open;
+  }, (open) => {
     if (open === undefined) return;
     const text = JSON.stringify(open);
     if (text === last) return;

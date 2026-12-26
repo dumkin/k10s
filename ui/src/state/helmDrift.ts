@@ -1,4 +1,4 @@
-import type { Accessor } from "solid-js";
+import { type Accessor } from "solid-js";
 import { type Cell, Tone } from "../lib/backend";
 import { HELM_RELEASES } from "../lib/helm";
 import { globalMemo } from "../lib/reactive";

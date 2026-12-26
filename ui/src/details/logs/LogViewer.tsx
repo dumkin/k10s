@@ -1,5 +1,5 @@
-import { type Accessor, batch, createEffect, createMemo, createSignal, For, type JSX, on, onCleanup, onMount, Show, untrack } from "solid-js";
-import { createStore, reconcile } from "solid-js/store";
+import { type Accessor, createEffect, createMemo, createSignal, createStore, For, onCleanup, onFlush, onSettled, reconcile, Show, untrack } from "solid-js";
+import { type JSX } from "@solidjs/web";
 import { Icon, type IconName } from "../../components/Icon";
 import { Popover } from "../../components/Popover";
 import { backend, errorMessage, type LogLine, type LogSpec, type LogState, type LogTarget } from "../../lib/backend";
@@ -244,10 +244,7 @@ export function LogViewer(props: LogViewerProps) {
       if (r === null) return null;
       const s = since();
       return { r, tail: s || allLines() ? null : tail(), since: s || null, previous: previous() };
-    },
-    null,
-    { equals: (a, b) => JSON.stringify(a) === JSON.stringify(b) },
-  );
+    }, { equals: (a, b) => JSON.stringify(a) === JSON.stringify(b) });
 
   // A full buffer keeps what the filters show (see `LogBuffer.kept`).
   const newBuffer = () => {
@@ -268,12 +265,10 @@ export function LogViewer(props: LogViewerProps) {
   const meter = setInterval(() => {
     const now = Date.now();
     const v = arrivals.view(now);
-    batch(() => {
-      setRate(v.rate);
-      setBehind(v.behind);
-      // Each source's, while Sources shows them.
-      if (sourcesAt()) setLags(reconcile(arrivals.sources(now)));
-    });
+    setRate(v.rate);
+    setBehind(v.behind);
+    // Each source's, while Sources shows them.
+    if (sourcesAt()) setLags(reconcile(arrivals.sources(now)));
   }, 1000);
   onCleanup(() => clearInterval(meter));
   let patternIds = new PatternIds();
@@ -296,208 +291,218 @@ export function LogViewer(props: LogViewerProps) {
       // (A pod picked without its uid is streamed by name: an empty uid would be "another pod".)
       const targets = chosen.flatMap((p) => props.containersOf(p).map((n): LogTarget => ({ cluster: p.cluster, namespace: p.namespace, pod: p.name, ...(p.uid ? { uid: p.uid } : {}), container: n })));
       return { targets, pods: chosen.length, total: all.length };
-    },
-    undefined,
-    {
+    }, {
       equals: (a, b) =>
         !!a &&
         a.total === b.total &&
         a.pods === b.pods &&
         a.targets.length === b.targets.length &&
         a.targets.every((t, i) => t.uid === b.targets[i].uid && t.cluster === b.targets[i].cluster && t.pod === b.targets[i].pod && t.container === b.targets[i].container && t.namespace === b.targets[i].namespace),
-    },
-  );
+    });
 
-  createEffect(
-    on(spec, (s) => {
-      // This stream's own buffer and sources: a late message of the previous stream cannot reach the new ones.
-      const buf = (buffer = newBuffer());
-      const srcs = (sources = new Sources());
-      patternIds = new PatternIds();
-      structures.clear();
-      batch(() => {
-        setVersion((v) => v + 1);
-        setStates(reconcile({}));
-        setFollow(true);
-        setPausedAt(null);
-        setSelected(null);
-        setSpanFrom(null);
-        setExpanded(new Set<Line>());
-        setUnfolded(new Set<Line>());
-        setHidden(new Set<number>());
-        setSolo(null);
-        setRange(null);
-        setOnly(new Set<number>());
-        setHiddenPatterns(new Set<number>());
-        setRate(null);
-        setBehind(null);
-        setLags(reconcile({}));
-      });
-      earlier = undefined;
-      const arr = (arrivals = new Arrivals());
-      if (!s) return;
-      const logSpec: LogSpec = { targets: srcs.assign(untrack(selection).targets), follow: !s.previous, tailLines: s.tail, sinceSeconds: s.since, previous: s.previous, label: untrack(props.label) };
-      // The state each target was last in: changes after the first become markers in the timeline.
-      const last = new Map<number, LogState>();
-      const restartsOf = (src: Source) => untrack(props.pods).find((p) => podKeyOf(p) === podKeyOf(src))?.restarts;
-      /** The buffer changed: the views follow it, and the entries drawn whose lines changed in place are drawn again. */
-      const changed = () =>
-        batch(() => {
-          lines?.redraw(buf.takeChanged());
-          setVersion((v) => v + 1);
-        });
-      const early = (earlier = new Earlier({
-        buffer: buf,
-        sources: () => srcs.byId,
-        startedWith: { tail: s.tail, since: s.since, previous: s.previous },
-        restarts: restartsOf,
-        label: logSpec.label ?? "",
-        onChange: () => setEarlierTick((n) => n + 1),
-        beforeLoad: () => lines?.sync(),
-        onLoaded: () => {
-          // (An entry a stack trace's beginning joined has another head: its parsed fields are not its own.)
-          structures.clear();
-          changed();
-        },
-      }));
-      onCleanup(() => early.close());
-      // Lines are drawn at most every `timing.showEvery` ms, not on every batch that comes (the engine sends a log that
-      // writes often every 50 ms, a busy one every 250): the same lines for half the drawing, and a log that writes now
-      // and then shows each of its lines at once. Showing them costs what drawing them does: the more it cost, the
-      // longer until the next time — a flood of huge lines cannot keep the main thread busy, and scrolling stays
-      // smooth. Batches wait outside the buffer meanwhile: what the buffer holds is always what is drawn (lines added
-      // under a screen drawn without them would look like a scroll away from them). While the user scrolls what they
-      // read, or selects text, lines wait for them to stop: nothing moves under a gesture.
-      let waiting: LogLine[][] = [];
-      let waitingBytes = 0;
-      let firstWaitAt = 0;
-      let doneAt = -Infinity;
-      let cost = 0;
-      let showTimer: ReturnType<typeof setTimeout> | undefined;
-      /** Lines not taken in while paused (the buffer full), per source, and the time of the first: a marker on resume. */
-      const skipped = new Map<number, { n: number; from: number }>();
-      const every = () => (timing.showEvery ? Math.min(timing.maxEvery, Math.max(timing.showEvery, cost * 2, lines?.shown() === false ? HIDDEN_EVERY : 0)) : 0);
-      /** Changes the lines (the screen holds on to what it shows), timed. */
-      const commit = (change: () => void) => {
-        lines?.sync();
-        const t0 = performance.now();
-        change();
+  // The stream lives for a spec. A change to its pods only updates targets.
+  const openStream = (s: ReturnType<typeof spec>, initial: ReturnType<typeof selection>, label: string) => {
+    // This stream's own buffer and sources: a late message of the previous stream cannot reach the new ones.
+    const buf = (buffer = newBuffer());
+    const srcs = (sources = new Sources());
+    patternIds = new PatternIds();
+    structures.clear();
+    setVersion((v) => v + 1);
+    setStates(reconcile({}));
+    setFollow(true);
+    setPausedAt(null);
+    setSelected(null);
+    setSpanFrom(null);
+    setExpanded(new Set<Line>());
+    setUnfolded(new Set<Line>());
+    setHidden(new Set<number>());
+    setSolo(null);
+    setRange(null);
+    setOnly(new Set<number>());
+    setHiddenPatterns(new Set<number>());
+    setRate(null);
+    setBehind(null);
+    setLags(reconcile({}));
+    earlier = undefined;
+    const arr = (arrivals = new Arrivals());
+    if (!s) return;
+    const logSpec: LogSpec = { targets: srcs.assign(initial.targets), follow: !s.previous, tailLines: s.tail, sinceSeconds: s.since, previous: s.previous, label };
+    // The state each target was last in: changes after the first become markers in the timeline.
+    const last = new Map<number, LogState>();
+    const restartsOf = (src: Source) => untrack(props.pods).find((p) => podKeyOf(p) === podKeyOf(src))?.restarts;
+    /** The buffer changed: the views follow it, and the entries drawn whose lines changed in place are drawn again. */
+    const changed = () => {
+      lines?.redraw(buf.takeChanged());
+      setVersion((v) => v + 1);
+    };
+    const early = (earlier = new Earlier({
+      buffer: buf,
+      sources: () => srcs.byId,
+      startedWith: { tail: s.tail, since: s.since, previous: s.previous },
+      restarts: restartsOf,
+      label: logSpec.label ?? "",
+      onChange: () => setEarlierTick((n) => n + 1),
+      beforeLoad: () => lines?.sync(),
+      onLoaded: () => {
+        // (An entry a stack trace's beginning joined has another head: its parsed fields are not its own.)
+        structures.clear();
         changed();
+      },
+    }));
+    // Lines are drawn at most every `timing.showEvery` ms, not on every batch that comes (the engine sends a log that
+    // writes often every 50 ms, a busy one every 250): the same lines for half the drawing, and a log that writes now
+    // and then shows each of its lines at once. Showing them costs what drawing them does: the more it cost, the
+    // longer until the next time — a flood of huge lines cannot keep the main thread busy, and scrolling stays
+    // smooth. Batches wait outside the buffer meanwhile: what the buffer holds is always what is drawn (lines added
+    // under a screen drawn without them would look like a scroll away from them). While the user scrolls what they
+    // read, or selects text, lines wait for them to stop: nothing moves under a gesture.
+    let waiting: LogLine[][] = [];
+    let waitingBytes = 0;
+    let firstWaitAt = 0;
+    let doneAt = -Infinity;
+    let cost = 0;
+    let showTimer: ReturnType<typeof setTimeout> | undefined;
+    /** Lines not taken in while paused (the buffer full), per source, and the time of the first: a marker on resume. */
+    const skipped = new Map<number, { n: number; from: number }>();
+    const every = () => (timing.showEvery ? Math.min(timing.maxEvery, Math.max(timing.showEvery, cost * 2, lines?.shown() === false ? HIDDEN_EVERY : 0)) : 0);
+    let measuring = false;
+    /** Count each drawing once, including the DOM updates after the writes. */
+    const commit = (change: () => void) => {
+      lines?.sync();
+      const t0 = performance.now();
+      change();
+      changed();
+      doneAt = performance.now();
+      // Another batch may arrive synchronously. The provisional doneAt holds
+      // it back until the timer checks the actual end of this flush.
+      if (measuring) return;
+      measuring = true;
+      onFlush(() => {
+        measuring = false;
         doneAt = performance.now();
         cost = Math.max(doneAt - t0, cost * 0.75);
-      };
-      const take = (batch: LogLine[]) => {
-        // Paused with the buffer full: the lines shown stay, those that come are counted, not kept.
-        if (pausedAt() === null || buf.room()) return buf.add(batch);
-        for (const [i, ts] of batch) {
-          const gap = skipped.get(i);
-          if (gap) gap.n++;
-          else skipped.set(i, { n: 1, from: ts ?? Date.now() });
-        }
-      };
-      const show = () => {
+      });
+    };
+    const take = (batch: LogLine[]) => {
+      // Paused with the buffer full: the lines shown stay, those that come are counted, not kept.
+      if (pausedAt() === null || buf.room()) return buf.add(batch);
+      for (const [i, ts] of batch) {
+        const gap = skipped.get(i);
+        if (gap) gap.n++;
+        else skipped.set(i, { n: 1, from: ts ?? Date.now() });
+      }
+    };
+    const show = () => {
+      clearTimeout(showTimer);
+      showTimer = undefined;
+      if (!waiting.length) return;
+      const all = waiting;
+      waiting = [];
+      waitingBytes = 0;
+      firstWaitAt = 0;
+      commit(() => {
+        for (const b of all) take(b);
+      });
+    };
+    const schedule = () => {
+      if (!waiting.length) return;
+      if (showTimer !== undefined) {
+        // (Held back, more than enough text waits: it goes in at the usual pace.)
+        if (waitingBytes < HOLD_BYTES) return;
         clearTimeout(showTimer);
         showTimer = undefined;
-        if (!waiting.length) return;
-        const all = waiting;
-        waiting = [];
-        waitingBytes = 0;
-        firstWaitAt = 0;
-        commit(() => {
-          for (const b of all) take(b);
-        });
-      };
-      const schedule = () => {
-        if (!waiting.length) return;
-        if (showTimer !== undefined) {
-          // (Held back, more than enough text waits: it goes in at the usual pace.)
-          if (waitingBytes < HOLD_BYTES) return;
-          clearTimeout(showTimer);
+      }
+      const now = performance.now();
+      firstWaitAt ||= now;
+      let at = doneAt + every();
+      const busy = timing.hold ? (lines?.busyUntil() ?? 0) : 0;
+      if (busy > now && waitingBytes < HOLD_BYTES) at = Math.max(at, Math.min(busy, firstWaitAt + (busy === Infinity ? PRESS_HOLD_MS : timing.hold)));
+      if (at <= now) show();
+      else
+        showTimer = setTimeout(() => {
           showTimer = undefined;
-        }
-        const now = performance.now();
-        firstWaitAt ||= now;
-        let at = doneAt + every();
-        const busy = timing.hold ? (lines?.busyUntil() ?? 0) : 0;
-        if (busy > now && waitingBytes < HOLD_BYTES) at = Math.max(at, Math.min(busy, firstWaitAt + (busy === Infinity ? PRESS_HOLD_MS : timing.hold)));
-        if (at <= now) show();
-        else
-          showTimer = setTimeout(() => {
-            showTimer = undefined;
-            schedule();
-          }, at - now);
-      };
-      flush = () => {
-        clearTimeout(showTimer);
-        showTimer = undefined;
-        schedule();
-      };
-      resumed = () => {
-        if (!skipped.size) return;
-        const room = buf.lines.length + buf.kept.length >= buf.maxLines * (HOLD_OVER - 0.05) ? `${count(Math.round(buf.maxLines * HOLD_OVER))} lines` : `${Math.round((buf.maxBytes * HOLD_OVER) / 1024 / 1024)} MB`;
-        // Each where its gap began: after the last line kept of its source, before those that came since.
-        commit(() => {
-          for (const [i, gap] of skipped) buf.mark(i, `${count(gap.n)} lines not kept while paused (a paused view keeps up to ${room})`, 4, gap.from);
-        });
-        skipped.clear();
-      };
-      onCleanup(() => {
-        clearTimeout(showTimer);
-        flush = () => {};
-        resumed = () => {};
+          schedule();
+        }, at - now);
+    };
+    flush = () => {
+      clearTimeout(showTimer);
+      showTimer = undefined;
+      schedule();
+    };
+    resumed = () => {
+      if (!skipped.size) return;
+      const room = buf.lines.length + buf.kept.length >= buf.maxLines * (HOLD_OVER - 0.05) ? `${count(Math.round(buf.maxLines * HOLD_OVER))} lines` : `${Math.round((buf.maxBytes * HOLD_OVER) / 1024 / 1024)} MB`;
+      // Each where its gap began: after the last line kept of its source, before those that came since.
+      commit(() => {
+        for (const [i, gap] of skipped) buf.mark(i, `${count(gap.n)} lines not kept while paused (a paused view keeps up to ${room})`, 4, gap.from);
       });
-      arr.ask(logSpec.targets.map((t) => t.id!), Date.now());
-      const sub = backend().streamLogs(logSpec, (m) => {
-        if (m.t === "state") {
-          // A late message of a target that was stopped: its source keeps why ("pod deleted").
-          if (srcs.byId[m.i]?.gone) return;
-          // What came before it is in the log before what it marks.
-          show();
-          const before = last.get(m.i);
-          last.set(m.i, m.state);
-          setStates(m.i, { state: m.state, message: m.message });
-          // What a stream that starts (again) reads first was written before: catching up is not being late.
-          if (m.state === "streaming" && before !== "streaming") arr.restart(m.i, Date.now());
-          const restarted = m.state === "streaming" && (before === "waiting" || before === "ended");
-          early.streamState(m.i, m.state, restarted && arr.wrote(m.i));
-          if ((m.message && m.state !== "reconnecting") || restarted) commit(() => buf.mark(m.i, restarted ? (arr.wrote(m.i) ? "running again" : "started") : m.message!, markerLevel(m.state, m.message ?? "")));
-          return;
-        }
-        for (const l of m.l) waitingBytes += l[2].length;
-        waiting.push(m.l);
-        early.seen(m.l);
-        arr.add(m.l, Date.now());
-        schedule();
-      });
-      onCleanup(() => sub.close());
-      // Pods come and go (rollout, scale, eviction): only their streams start and stop, and the lines of pods that
-      // went away stay. `gone`: ids whose state says why they stopped (ours, not the engine's).
-      const gone = new Set<number>();
-      createEffect(
-        on(
-          selection,
-          (sel) => {
-            const listed = new Set(props.pods().map(podKeyOf));
-            const targets = srcs.assign(sel.targets, (src) => (listed.has(podKeyOf(src)) ? "no longer streamed" : "pod deleted"));
-            arr.ask(targets.map((t) => t.id!), Date.now());
-            show();
-            batch(() => {
-              for (const src of srcs.byId) {
-                if (src.gone && !gone.has(src.id)) {
-                  gone.add(src.id);
-                  setStates(src.id, { state: "ended", message: src.gone });
-                  buf.mark(src.id, src.gone, 3);
-                  setVersion((v) => v + 1);
-                } else if (!src.gone && gone.delete(src.id)) setStates(src.id, undefined!);
-              }
-            });
-            sub.setTargets(targets);
-          },
-          { defer: true },
-        ),
-      );
-    }),
-  );
+      skipped.clear();
+    };
+    let active = true;
+    arr.ask(logSpec.targets.map((t) => t.id!), Date.now());
+    const sub = backend().streamLogs(logSpec, (m) => {
+      if (!active) return;
+      if (m.t === "state") {
+        // A late message of a target that was stopped: its source keeps why ("pod deleted").
+        if (srcs.byId[m.i]?.gone) return;
+        // What came before it is in the log before what it marks.
+        show();
+        const before = last.get(m.i);
+        last.set(m.i, m.state);
+        setStates((draft) => { draft[m.i] = { state: m.state, message: m.message }; });
+        // What a stream that starts (again) reads first was written before: catching up is not being late.
+        if (m.state === "streaming" && before !== "streaming") arr.restart(m.i, Date.now());
+        const restarted = m.state === "streaming" && (before === "waiting" || before === "ended");
+        early.streamState(m.i, m.state, restarted && arr.wrote(m.i));
+        if ((m.message && m.state !== "reconnecting") || restarted) commit(() => buf.mark(m.i, restarted ? (arr.wrote(m.i) ? "running again" : "started") : m.message!, markerLevel(m.state, m.message ?? "")));
+        return;
+      }
+      for (const l of m.l) waitingBytes += l[2].length;
+      waiting.push(m.l);
+      early.seen(m.l);
+      arr.add(m.l, Date.now());
+      schedule();
+    });
+    // Pods come and go (rollout, scale, eviction): only their streams start and stop, and the lines of pods that
+    // went away stay. `gone`: ids whose state says why they stopped (ours, not the engine's).
+    const gone = new Set<number>();
+    const update = (sel: ReturnType<typeof selection>, pods: StreamPod[]) => {
+      const listed = new Set(pods.map(podKeyOf));
+      const targets = srcs.assign(sel.targets, (src) => (listed.has(podKeyOf(src)) ? "no longer streamed" : "pod deleted"));
+      arr.ask(targets.map((t) => t.id!), Date.now());
+      show();
+      for (const src of srcs.byId) {
+        if (src.gone && !gone.has(src.id)) {
+          gone.add(src.id);
+          setStates((draft) => { draft[src.id] = { state: "ended", message: src.gone }; });
+          buf.mark(src.id, src.gone, 3);
+          setVersion((v) => v + 1);
+        } else if (!src.gone && gone.delete(src.id)) setStates((draft) => { delete draft[src.id]; });
+      }
+      sub.setTargets(targets);
+    };
+    const close = () => {
+      active = false;
+      clearTimeout(showTimer);
+      flush = () => {};
+      resumed = () => {};
+      sub.close();
+      early.close();
+    };
+    return { update, close };
+  };
+  let stream: ReturnType<typeof openStream>;
+  // Read the spec and targets from one consistent update. A rollout changes
+  // targets in place. Only a different spec gets a new buffer and transport.
+  createEffect(() => ({ spec: spec(), selected: selection(), pods: props.pods(), label: props.label() }), (next, prev) => {
+    if (prev && next.spec === prev.spec) {
+      if (prev.selected !== next.selected) stream?.update(next.selected, next.pods);
+      return;
+    }
+    stream?.close();
+    stream = openStream(next.spec, next.selected, next.label);
+  });
+  onCleanup(() => stream?.close());
 
   // ------------------------------------------------------------------ labels
   const multiSource = () => sources.byId.length > 1 || selection().targets.length > 1;
@@ -531,13 +536,11 @@ export function LogViewer(props: LogViewerProps) {
   // What is typed is coloured at once; a big log is filtered by it once typing pauses (each pass reads every line).
   const [applied, setApplied] = createSignal("");
   let typing: ReturnType<typeof setTimeout> | undefined;
-  createEffect(
-    on(queryText, (t) => {
-      clearTimeout(typing);
-      if (!t.trim() || buffer.lines.length < BIG_LOG) setApplied(t);
-      else typing = setTimeout(() => setApplied(t), 150);
-    }),
-  );
+  createEffect(queryText, (t) => {
+    clearTimeout(typing);
+    if (!t.trim() || buffer.lines.length < BIG_LOG) setApplied(t);
+    else typing = setTimeout(() => setApplied(t), 150);
+  });
   onCleanup(() => clearTimeout(typing));
   const typed = createMemo(() => parseQuery(queryText(), { regex: regexMode(), matchCase: matchCase() }));
   const query = createMemo(() => parseQuery(applied(), { regex: regexMode(), matchCase: matchCase() }));
@@ -555,26 +558,25 @@ export function LogViewer(props: LogViewerProps) {
   // The buffer's views mutate in place: these memos say "changed" on every read of a new version. Filtered, they show
   // the entries the buffer kept as well.
   const withKept = () => filters().keep !== null;
-  const patternsBase = createMemo(() => (version(), buffer.view(filters().patterns, withKept())), undefined, { equals: false });
-  const base = createMemo(() => (version(), buffer.view(filters().base, withKept())), undefined, { equals: false });
-  const shown = createMemo(() => (version(), buffer.view(filters().shown, withKept())), undefined, { equals: false });
+  const patternsBase = createMemo(() => (version(), buffer.view(filters().patterns, withKept())), { equals: false });
+  const base = createMemo(() => (version(), buffer.view(filters().base, withKept())), { equals: false });
+  const shown = createMemo(() => (version(), buffer.view(filters().shown, withKept())), { equals: false });
   const matches = createMemo(() => {
     version();
     const f = filters().matches;
     return f ? buffer.view(f, withKept()) : null;
-  }, undefined, { equals: false });
+  }, { equals: false });
   const hl = createMemo<Highlight | undefined>(() => (filters().queryOn ? highlighter(query()) : undefined));
   const filtersOn = createMemo(() => (filterMode() && filters().queryOn) || levels().size > 0 || hidden().size > 0 || solo() !== null || range() !== null || only().size > 0 || hiddenPatterns().size > 0);
-  const clearFilters = () =>
-    batch(() => {
-      if (filterMode()) setQueryText("");
-      setLevels(new Set<Level>());
-      setHidden(new Set<number>());
-      setSolo(null);
-      setRange(null);
-      setOnly(new Set<number>());
-      setHiddenPatterns(new Set<number>());
-    });
+  const clearFilters = () => {
+    if (filterMode()) setQueryText("");
+    setLevels(new Set<Level>());
+    setHidden(new Set<number>());
+    setSolo(null);
+    setRange(null);
+    setOnly(new Set<number>());
+    setHiddenPatterns(new Set<number>());
+  };
 
   // ------------------------------------------------------------------ stream summary
   const summary = createMemo<Summary>(() => {
@@ -597,7 +599,7 @@ export function LogViewer(props: LogViewerProps) {
     }
     return { tone: "", text: selection().targets.length ? "connecting…" : "waiting for pods…", detail };
   });
-  createEffect(() => props.onSummary?.(summary()));
+  createEffect(summary, (value) => { props.onSummary?.(value); });
 
   // ------------------------------------------------------------------ the cursor, expansion, folding
   let lines: LinesHandle | undefined;
@@ -605,11 +607,9 @@ export function LogViewer(props: LogViewerProps) {
   let opened: Line | null = null;
   // A line picked is being read: new lines no longer move it off screen.
   const select = (l: Line | null, reveal = false) => {
-    batch(() => {
-      setSelected(l);
-      setSpanFrom(null);
-      if (l) setFollow(false);
-    });
+    setSelected(l);
+    setSpanFrom(null);
+    if (l) setFollow(false);
     if (l && reveal) lines?.reveal(l);
   };
   const spanned = createMemo<readonly [number, number] | null>(
@@ -619,28 +619,22 @@ export function LogViewer(props: LogViewerProps) {
       const a = spanFrom();
       const b = selected();
       return a && b && a !== b ? [Math.min(a.pos, b.pos), Math.max(a.pos, b.pos)] : null;
-    },
-    null,
-    { equals: (a, b) => a === b || (!!a && !!b && a[0] === b[0] && a[1] === b[1]) },
-  );
+    }, { equals: (a, b) => a === b || (!!a && !!b && a[0] === b[0] && a[1] === b[1]) });
   const spanLines = () => {
     const r = spanned();
     if (!r) return [];
     const pool = shown();
     return pool.slice(indexAtPos(pool, r[0]), indexAtPos(pool, r[1] + 1));
   };
-  const extendTo = (l: Line) =>
-    batch(() => {
-      setSpanFrom(spanFrom() ?? selected() ?? l);
-      setSelected(l);
-      setFollow(false);
-    });
+  const extendTo = (l: Line) => {
+    setSpanFrom(spanFrom() ?? selected() ?? l);
+    setSelected(l);
+    setFollow(false);
+  };
   const followNew = () => {
-    batch(() => {
-      setSelected(null);
-      setSpanFrom(null);
-      setFollow(true);
-    });
+    setSelected(null);
+    setSpanFrom(null);
+    setFollow(true);
     lines?.toBottom();
   };
   /**
@@ -660,21 +654,18 @@ export function LogViewer(props: LogViewerProps) {
     }
     if (at < 0 && earlierState().phase === "more") earlier?.load();
     const l = pool[Math.max(0, Math.min(pool.length - 1, at))];
-    batch(() => {
-      setSpanFrom(extend ? (spanFrom() ?? sel ?? l) : null);
-      setSelected(l);
-      setFollow(false);
-    });
+    setSpanFrom(extend ? (spanFrom() ?? sel ?? l) : null);
+    setSelected(l);
+    setFollow(false);
     lines.keepVisible(l);
   };
   /** A page down or up: the cursor (on screen) keeps its place on it. */
   const page = (dir: 1 | -1) => {
     const l = lines?.page(dir, selected());
-    if (l)
-      batch(() => {
-        setSpanFrom(null);
-        setSelected(l);
-      });
+    if (l) {
+      setSpanFrom(null);
+      setSelected(l);
+    }
   };
   /** The first line (the cursor too, if there is one): earlier lines are read when there are more. */
   const toFirst = () => {
@@ -689,12 +680,10 @@ export function LogViewer(props: LogViewerProps) {
       next.add(l);
       if (set === expanded) opened = l;
     }
-    batch(() => {
-      // Opening a line selects it and keeps it where it is.
-      if (selected() !== l) setSelected(l);
-      setFollow(false);
-      put(next);
-    });
+    // Opening a line selects it and keeps it where it is.
+    if (selected() !== l) setSelected(l);
+    setFollow(false);
+    put(next);
   };
   const toggleExpanded = toggle(expanded, setExpanded);
   const toggleFold = toggle(unfolded, setUnfolded);
@@ -757,10 +746,8 @@ export function LogViewer(props: LogViewerProps) {
     queryEl?.select();
   };
   const setPaused = (on: boolean) => {
-    batch(() => {
-      setPausedAt(on ? buffer.seq - 1 : null);
-      if (!on) setFollow(true);
-    });
+    setPausedAt(on ? buffer.seq - 1 : null);
+    if (!on) setFollow(true);
     // Paused, the screen holds on to what it shows (it no longer follows the lines that come).
     if (on) lines?.anchorHere();
     if (!on) {
@@ -768,7 +755,7 @@ export function LogViewer(props: LogViewerProps) {
       lines?.toBottom();
     }
   };
-  onMount(() => {
+  onSettled(() => {
     const keys: Binding[] = [
       { id: "logs.find", inInputs: true, run: focusQuery },
       { id: "logs.wrap", run: () => setWrap(!wrap()) },
@@ -816,12 +803,10 @@ export function LogViewer(props: LogViewerProps) {
         },
       },
     ];
-    onCleanup(
-      bindAll([
+    return bindAll([
         ...keys.map((b) => ({ ...b, when: props.hasKeyboard })),
         ...cursor.map((b) => ({ ...b, priority: 10, when: () => props.hasKeyboard() && view() === "lines" })),
-      ]),
-    );
+      ]);
   });
 
   const earlierState = createMemo<EarlierState>(
@@ -829,36 +814,30 @@ export function LogViewer(props: LogViewerProps) {
       version();
       earlierTick();
       return earlier?.state() ?? { phase: "", more: 0, previous: 0, loaded: 0 };
-    },
-    { phase: "", more: 0, previous: 0, loaded: 0 },
-    { equals: (a, b) => a.phase === b.phase && a.more === b.more && a.previous === b.previous && a.loaded === b.loaded && a.error === b.error },
-  );
+    }, { equals: (a, b) => a.phase === b.phase && a.more === b.more && a.previous === b.previous && a.loaded === b.loaded && a.error === b.error });
 
   // ------------------------------------------------------------------ toolbar
   const history = () => (since() ? `s${since()}` : allLines() ? "all" : `t${tail()}`);
-  const setHistory = (v: string) =>
-    batch(() => {
-      if (v.startsWith("s")) {
-        setSince(Number(v.slice(1)));
-        setAllLines(false);
-      } else {
-        setSince(0);
-        setAllLines(v === "all");
-        if (v.startsWith("t")) setTail(Number(v.slice(1)));
-      }
-    });
+  const setHistory = (v: string) => {
+    if (v.startsWith("s")) {
+      setSince(Number(v.slice(1)));
+      setAllLines(false);
+    } else {
+      setSince(0);
+      setAllLines(v === "all");
+      if (v.startsWith("t")) setTail(Number(v.slice(1)));
+    }
+  };
   const [menuAt, setMenuAt] = createSignal<HTMLElement>();
   const [sourcesAt, setSourcesAt] = createSignal<HTMLElement>();
   // Sources shows each source's lag as it opens (and the meter keeps it up while it is open).
-  createEffect(
-    on(sourcesAt, (at) => {
-      if (at) setLags(reconcile(arrivals.sources(Date.now())));
-    }),
-  );
+  createEffect(sourcesAt, (at) => {
+    if (at) setLags(reconcile(arrivals.sources(Date.now())));
+  });
   const [fieldsAt, setFieldsAt] = createSignal<HTMLElement>();
   // Whether there are structured lines (once seen, until the stream starts over).
   let seenStructured = false;
-  createEffect(on(spec, () => (seenStructured = false)));
+  createEffect(spec, () => { seenStructured = false; });
   const structuredSeen = createMemo(() => {
     version();
     if (seenStructured) return true;
@@ -917,13 +896,12 @@ export function LogViewer(props: LogViewerProps) {
     clearFilters,
     addTerm: (term) => {
       const before = queryText();
-      batch(() => {
-        setQueryText(withTerm(before, term, matchCase()));
-        // Clicking a value filters by it: finding would leave every line shown.
-        setFilterMode(true);
-      });
+        const next = withTerm(before, term, matchCase());
+        setQueryText(next);
+      // Clicking a value filters by it: finding would leave every line shown.
+      setFilterMode(true);
       // A new query, made with a click: used. (The term already there, it is the query it was.)
-      if (queryText() !== before) recentQueries.remember(queryText());
+        if (next !== before) recentQueries.remember(next);
     },
     onScreen,
     setOnScreen,
@@ -970,20 +948,18 @@ export function LogViewer(props: LogViewerProps) {
         buffer.clear();
         structures.clear();
         earlier?.clear();
-        batch(() => {
-          setSelected(null);
-          setSpanFrom(null);
-          setVersion((v) => v + 1);
-        });
+        setSelected(null);
+        setSpanFrom(null);
+        setVersion((v) => v + 1);
       },
     },
   ]);
 
   let root!: HTMLDivElement;
-  onMount(() => {
+  onSettled(() => {
     const ro = new ResizeObserver(() => setRoomy(root.clientHeight >= 380));
     ro.observe(root);
-    onCleanup(() => ro.disconnect());
+    return () => ro.disconnect();
   });
 
   return (
@@ -1012,8 +988,7 @@ export function LogViewer(props: LogViewerProps) {
           }}
         />
         <button
-          class="btn sm ghost icon"
-          classList={{ on: pausedAt() !== null }}
+          class={["btn sm ghost icon", { on: pausedAt() !== null }]}
           title={pausedAt() !== null ? `${withKeys("Resume", "logs.pause")}: show the lines that came meanwhile` : `${withKeys("Pause", "logs.pause")}: stop showing new lines (they are kept)`}
           data-hint={keyOf("logs.pause")}
           data-hint-ctx="details"
@@ -1023,17 +998,17 @@ export function LogViewer(props: LogViewerProps) {
           <Icon name={pausedAt() !== null ? "play" : "pause"} size={12} />
         </button>
         <div class="seg" role="tablist" title="Lines, or the patterns they follow">
-          <button role="tab" classList={{ on: view() === "lines" }} aria-selected={view() === "lines"} onClick={() => setView("lines")}>
+          <button role="tab" class={{ on: view() === "lines" }} aria-selected={view() === "lines" ? "true" : "false"} onClick={() => setView("lines")}>
             <Icon name="logs" size={12} />
             <span class="seg-label">Lines</span>
           </button>
-          <button role="tab" classList={{ on: view() === "patterns" }} aria-selected={view() === "patterns"} onClick={() => setView("patterns")} title="Patterns: lines grouped by what stays the same between them, counted">
+          <button role="tab" class={{ on: view() === "patterns" }} aria-selected={view() === "patterns" ? "true" : "false"} onClick={() => setView("patterns")} title="Patterns: lines grouped by what stays the same between them, counted">
             <Icon name="patterns" size={12} />
             <span class="seg-label">Patterns</span>
           </button>
         </div>
         <Show when={multiSource()}>
-          <button class="btn sm ghost" classList={{ on: hidden().size > 0 || solo() !== null }} title="Sources: pods and containers, their state; show or hide them" onClick={(e) => setSourcesAt(e.currentTarget)}>
+          <button class={["btn sm ghost", { on: hidden().size > 0 || solo() !== null }]} title="Sources: pods and containers, their state; show or hide them" onClick={(e) => setSourcesAt(e.currentTarget)}>
             <Icon name="layers" size={12} />
             <span class="lbl-wide">{sourceCount()}</span>
           </button>
@@ -1046,8 +1021,7 @@ export function LogViewer(props: LogViewerProps) {
         </Show>
         <span class="sep opt-wide" />
         <button
-          class="btn sm ghost icon opt-wide"
-          classList={{ on: showTs() }}
+          class={["btn sm ghost icon opt-wide", { on: showTs() }]}
           onClick={() => setShowTs(!showTs())}
           title={withKeys("Timestamps", "logs.timestamps")}
           data-hint={keyOf("logs.timestamps")}
@@ -1056,12 +1030,11 @@ export function LogViewer(props: LogViewerProps) {
         >
           <Icon name="clock" size={12} />
         </button>
-        <button class="btn sm ghost icon opt-wide" classList={{ on: wrap() }} onClick={() => setWrap(!wrap())} title={withKeys("Wrap lines", "logs.wrap")} data-hint={keyOf("logs.wrap")} data-hint-ctx="details" data-hint-at="below">
+        <button class={["btn sm ghost icon opt-wide", { on: wrap() }]} onClick={() => setWrap(!wrap())} title={withKeys("Wrap lines", "logs.wrap")} data-hint={keyOf("logs.wrap")} data-hint-ctx="details" data-hint-at="below">
           <Icon name="wrap" size={12} />
         </button>
         <button
-          class="btn sm ghost icon opt-wide"
-          classList={{ on: pretty() }}
+          class={["btn sm ghost icon opt-wide", { on: pretty() }]}
           onClick={() => setPretty(!pretty())}
           title={`${withKeys("Pretty", "logs.pretty")}: JSON and logfmt lines as level, message and fields; plain lines coloured. Off: as written`}
           data-hint={keyOf("logs.pretty")}
@@ -1070,7 +1043,7 @@ export function LogViewer(props: LogViewerProps) {
         >
           <Icon name="braces" size={12} />
         </button>
-        <button class="btn sm ghost icon" classList={{ on: previous() }} title="More: previous container, display, copy, save" onClick={(e) => setMenuAt(e.currentTarget)}>
+        <button class={["btn sm ghost icon", { on: previous() }]} title="More: previous container, display, copy, save" onClick={(e) => setMenuAt(e.currentTarget)}>
           <Icon name="more" size={13} />
         </button>
       </div>
@@ -1087,7 +1060,7 @@ export function LogViewer(props: LogViewerProps) {
                   <button
                     class="opt"
                     role={item.on !== undefined ? "menuitemcheckbox" : "menuitem"}
-                    aria-checked={item.on !== undefined ? item.on : undefined}
+                    aria-checked={(item.on !== undefined ? item.on : undefined) ? "true" : "false"}
                     title={item.title}
                     data-key={item.hint}
                     onClick={() => {
@@ -1096,7 +1069,7 @@ export function LogViewer(props: LogViewerProps) {
                     }}
                   >
                     <Show when={item.on !== undefined} fallback={<Icon name={item.icon ?? "logs"} size={13} />}>
-                      <span class="check" classList={{ on: item.on }}>
+                      <span class={["check", { on: item.on }]}>
                         <Icon name="check" size={11} strokeWidth={3} />
                       </span>
                     </Show>

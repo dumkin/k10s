@@ -1,6 +1,7 @@
-import { createEffect, createResource, createSignal, For, type JSX, Match, on, onCleanup, onMount, Show, Switch } from "solid-js";
-import { Portal } from "solid-js/web";
+import { createEffect, createSignal, For, Match, onSettled, Show, Switch } from "solid-js";
+import { type JSX, Portal } from "@solidjs/web";
 import mark from "../assets/brand/k10s-crab.svg";
+import { createSafeResource } from "../details/common";
 import { FOLD_AT, FOLD_SHOW, fold, pinned, pretty, SINCES, setFold, setPinned, setPretty, setShowTs, setSince, setTail, setUtc, setWrap, showTs, since, TAILS, tail, utc, wrap } from "../details/logs/model";
 import { backend, errorMessage, type PrefsDoc } from "../lib/backend";
 import { age, clock, count, plural } from "../lib/format";
@@ -53,15 +54,20 @@ function Sheet() {
   let body!: HTMLDivElement;
   const focusTab = (id: SettingsSection) => tabs.querySelector<HTMLElement>(`[data-section="${id}"]`)?.focus({ preventScroll: true });
 
-  onMount(() => {
+  onSettled(() => {
     // A dialog asked from here (Reset…) takes Esc first.
-    onCleanup(bind({ combo: "escape", inInputs: true, priority: 200, when: () => !dialog(), run: () => void close() }));
-    onCleanup(holdInert());
-    onCleanup(restoreFocus());
+    const unbind = bind({ combo: "escape", inInputs: true, priority: 200, when: () => !dialog(), run: () => void close() });
+    const release = holdInert();
+    const restore = restoreFocus();
     focusTab(active());
+    return () => {
+      restore();
+      release();
+      unbind();
+    };
   });
   // A section starts at its top.
-  createEffect(on(active, () => (body.scrollTop = 0), { defer: true }));
+  createEffect(active, () => { body.scrollTop = 0; }, { defer: true });
 
   /** ↑ ↓ Home End move through the sections, as in a list. */
   const onTabsKey = (e: KeyboardEvent) => {
@@ -77,7 +83,7 @@ function Sheet() {
   return (
     <Portal>
       <div class="overlay dim" onMouseDown={close} />
-      <div class="settings-sheet" classList={{ keys: keys() }} role="dialog" aria-modal="true" aria-label="Settings" onKeyDown={() => setKeys(true)} onPointerDown={() => setKeys(false)}>
+      <div class={["settings-sheet", { keys: keys() }]} role="dialog" aria-modal="true" aria-label="Settings" onKeyDown={() => setKeys(true)} onPointerDown={() => setKeys(false)}>
         <nav class="ss-nav">
           <h2 class="ss-title">Settings</h2>
           <div class="ss-tabs" ref={tabs} role="tablist" aria-orientation="vertical" aria-label="Sections" data-own-arrows onKeyDown={onTabsKey}>
@@ -88,17 +94,16 @@ function Sheet() {
                   role="tab"
                   id={`ss-tab-${s.id}`}
                   data-section={s.id}
-                  class="ss-tab"
-                  classList={{ on: active() === s.id }}
-                  aria-selected={active() === s.id}
+                  class={["ss-tab", { on: active() === s.id }]}
+                  aria-selected={active() === s.id ? "true" : "false"}
                   aria-controls="ss-panel"
-                  tabIndex={active() === s.id ? 0 : -1}
+                  tabindex={active() === s.id ? 0 : -1}
                   onClick={() => setSettingsOpen(s.id)}
                 >
                   <Icon name={s.icon} size={15} />
                   <span class="grow">{s.title}</span>
                   <Show when={(s.id === "updates" && update()?.ready) || (s.id === "files" && filesInfo()?.settingsError)}>
-                    <span class="ss-dot" classList={{ err: s.id === "files" }} />
+                    <span class={["ss-dot", { err: s.id === "files" }]} />
                   </Show>
                 </button>
               )}
@@ -178,9 +183,9 @@ function Row(props: { label: JSX.Element; hint?: JSX.Element; mono?: boolean; wi
   const id = `ss-label-${++ids}`;
   const hintId = () => (props.hint ? `${id}-hint` : undefined);
   return (
-    <div class="ss-row" classList={{ wide: props.wide }}>
+    <div class={["ss-row", { wide: props.wide }]}>
       <div class="ss-text">
-        <div class="ss-label" classList={{ mono: props.mono }} id={id}>
+        <div class={["ss-label", { mono: props.mono }]} id={id}>
           {props.label}
         </div>
         <Show when={props.hint}>
@@ -200,9 +205,8 @@ function Toggle(props: { on: boolean; set: (on: boolean) => void; labelledBy: st
     <button
       type="button"
       role="switch"
-      class="ss-switch"
-      classList={{ on: props.on }}
-      aria-checked={props.on}
+      class={["ss-switch", { on: props.on }]}
+      aria-checked={props.on ? "true" : "false"}
       aria-labelledby={props.labelledBy}
       aria-describedby={props.describedBy}
       disabled={props.disabled}
@@ -229,7 +233,7 @@ function Choice<T extends string>(props: { value: T; options: readonly { value: 
     <div class="seg ss-seg" ref={group} role="radiogroup" aria-labelledby={props.labelledBy} aria-describedby={props.describedBy} data-own-arrows onKeyDown={onKey}>
       <For each={props.options}>
         {(o) => (
-          <button type="button" role="radio" data-value={o.value} classList={{ on: props.value === o.value }} aria-checked={props.value === o.value} tabIndex={props.value === o.value ? 0 : -1} onClick={() => props.set(o.value)}>
+          <button type="button" role="radio" data-value={o.value} class={{ on: props.value === o.value }} aria-checked={props.value === o.value ? "true" : "false"} tabindex={props.value === o.value ? 0 : -1} onClick={() => props.set(o.value)}>
             <Show when={o.icon}>{(icon) => <Icon name={icon()} size={13} />}</Show>
             {o.label}
           </button>
@@ -246,32 +250,25 @@ function Choice<T extends string>(props: { value: T; options: readonly { value: 
  */
 function TextSetting(props: { value: string; fallback: string; set: (v: string) => void; reset: () => void; labelledBy: string; describedBy?: string; invalid?: (v: string) => string | null }) {
   const shown = () => (props.value === props.fallback ? "" : props.value);
-  const [text, setText] = createSignal(shown());
+  const [text, setText] = createSignal("");
   const [problem, setProblem] = createSignal<string | null>(null);
   let input!: HTMLInputElement;
-  createEffect(
-    on(
-      shown,
-      (v) => {
-        // Being typed in: what is typed stays (typed out in full, the default would otherwise vanish from under the caret).
-        if (document.activeElement === input) return;
-        setText(v);
-        setProblem(null);
-      },
-      { defer: true },
-    ),
-  );
+  createEffect(shown, (v) => {
+    // Being typed in: what is typed stays (typed out in full, the default would otherwise vanish from under the caret).
+    if (document.activeElement === input) return;
+    setText(v);
+    setProblem(null);
+  });
   return (
     <div class="ss-field">
       <input
         ref={input}
-        class="input mono"
-        classList={{ bad: !!problem() }}
+        class={["input mono", { bad: !!problem() }]}
         value={text()}
         placeholder={props.fallback}
         aria-labelledby={props.labelledBy}
         aria-describedby={props.describedBy}
-        aria-invalid={!!problem()}
+        aria-invalid={problem() ? "true" : "false"}
         spellcheck={false}
         autocomplete="off"
         onInput={(e) => {
@@ -296,14 +293,14 @@ function Item(props: { label: string; hint?: string; mono?: boolean; drop: () =>
   return (
     <div class="ss-row ss-item">
       <div class="ss-text">
-        <div class="ss-label" classList={{ mono: props.mono }}>
+        <div class={["ss-label", { mono: props.mono }]}>
           {props.label}
         </div>
         <Show when={props.hint}>
           <div class="ss-hint ellipsis">{props.hint}</div>
         </Show>
       </div>
-      <button class="btn ghost icon" classList={{ on: props.dropIcon === "pin" }} title={props.dropLabel} aria-label={`${props.dropLabel}: ${props.label}`} onClick={() => props.drop()}>
+      <button class={["btn ghost icon", { on: props.dropIcon === "pin" }]} title={props.dropLabel} aria-label={`${props.dropLabel}: ${props.label}`} onClick={() => props.drop()}>
         <Icon name={props.dropIcon ?? "trash"} size={14} />
       </button>
     </div>
@@ -527,7 +524,7 @@ function Forwards() {
 }
 
 function Updates() {
-  const [info] = createResource(() => backend().appInfo());
+  const { value: info } = createSafeResource(() => true, () => backend().appInfo());
   const status = () => {
     const next = update();
     if (next?.ready) return { icon: "download" as const, tone: "ready", title: `k10s ${next.version} is ready`, hint: "Downloaded and verified. Restarting installs it; terminals and port-forwards close." };
@@ -618,14 +615,14 @@ function JsonView(props: { value: unknown }) {
     return out;
   };
   return (
-    <pre class="ss-json selectable" tabIndex={0} aria-label="settings.json">
+    <pre class="ss-json selectable" tabindex={0} aria-label="settings.json">
       <For each={lines()}>{(line) => <div>{render(line)}</div>}</For>
     </pre>
   );
 }
 
 function Files() {
-  const [info] = createResource(() => backend().appInfo());
+  const { value: info } = createSafeResource(() => true, () => backend().appInfo());
   const open = (doc: PrefsDoc, reveal: boolean) => void backend().openPrefsFile(doc, reveal).catch(failed(`Could not open ${doc}.json`));
   const reset = async () => {
     const ok = await ask({
@@ -693,7 +690,7 @@ function platform(os: string, arch: string): string {
 }
 
 function About() {
-  const [info] = createResource(() => backend().appInfo());
+  const { value: info } = createSafeResource(() => true, () => backend().appInfo());
   const page = (p: "home" | "issues" | "releases") => () => void backend().openProjectPage(p).catch(failed("Could not open the page"));
   return (
     <>
@@ -705,7 +702,7 @@ function About() {
           </div>
           <div class="ss-hint">
             A keyboard-first Kubernetes client for fleets of clusters.
-            <Show when={info()}>{(i) => ` ${platform(i().os, i().arch)}.`}</Show>
+            <Show when={info()} keyed>{(i) => ` ${platform(i.os, i.arch)}.`}</Show>
           </div>
         </div>
       </div>

@@ -1,5 +1,5 @@
-import { createSignal, For, type JSX, onCleanup, onMount, Show } from "solid-js";
-import { Portal } from "solid-js/web";
+import { createSignal, For, onSettled, Show } from "solid-js";
+import { type JSX, Portal } from "@solidjs/web";
 import { comboLabel, keyLabel } from "../lib/hotkeys";
 import { hintsShown } from "../lib/keyhints";
 import { detailsHaveKeyboard, tableHasKeyboard } from "../state/keyboard";
@@ -84,14 +84,14 @@ function HintLayer() {
       setHints(collectHints());
     });
   };
-  onMount(() => {
+  onSettled(() => {
     window.addEventListener("resize", remeasure);
     window.addEventListener("scroll", remeasure, { capture: true, passive: true });
-    onCleanup(() => {
+    return () => {
       cancelAnimationFrame(frame);
       window.removeEventListener("resize", remeasure);
       window.removeEventListener("scroll", remeasure, { capture: true });
-    });
+    };
   });
   return (
     <Portal>

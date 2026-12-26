@@ -1,4 +1,4 @@
-import { createRoot } from "solid-js";
+import { createRoot, flush } from "solid-js";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { Tone } from "../lib/backend";
 import type { UIRow } from "./view";
@@ -32,6 +32,7 @@ beforeAll(() => createRoot(() => initViews()));
 
 beforeEach(() => {
   rows.clear();
+  flush();
   for (const r of [apiZ1, apiZ2, worker]) rows.set(r.key, r);
   setFilter("");
   setHiddenClusters(new Set<string>());
@@ -43,13 +44,14 @@ describe("selectionTargets", () => {
   it("acts on visible marks only; filtered-out marks are counted as hidden", () => {
     setMarked(new Set([apiZ1.key, worker.key]));
     setFilter("payments");
+    flush();
     expect(names(selectionTargets())).toEqual([apiZ1.key]);
     expect(hiddenMarkCount()).toBe(1);
   });
 
   it("ignores marks in hidden clusters", () => {
-    setMarked(new Set([apiZ1.key, apiZ2.key]));
-    toggleClusterHidden("z2");
+    flush(() => setMarked(new Set([apiZ1.key, apiZ2.key])));
+    flush(() => toggleClusterHidden("z2"));
     expect(names(selectionTargets())).toEqual([apiZ1.key]);
     expect(hiddenMarkCount()).toBe(1);
   });
@@ -57,19 +59,20 @@ describe("selectionTargets", () => {
   it("never falls back to the selected row while marks exist", () => {
     setSelectedKey(worker.key);
     setMarked(new Set([apiZ2.key]));
-    toggleClusterHidden("z2");
+    flush();
+    flush(() => toggleClusterHidden("z2"));
     expect(selectionTargets()).toEqual([]);
   });
 
   it("uses the selected row only while it is visible", () => {
-    setSelectedKey(worker.key);
+    flush(() => setSelectedKey(worker.key));
     expect(names(selectionTargets())).toEqual([worker.key]);
-    setFilter("payments");
+    flush(() => setFilter("payments"));
     expect(selectionTargets()).toEqual([]);
   });
 
   it("skips marks of deleted objects", () => {
-    setMarked(new Set([apiZ1.key, "z1/gone"]));
+    flush(() => setMarked(new Set([apiZ1.key, "z1/gone"])));
     expect(names(selectionTargets())).toEqual([apiZ1.key]);
     expect(hiddenMarkCount()).toBe(0);
   });
@@ -77,6 +80,7 @@ describe("selectionTargets", () => {
   it("drops marks when the namespaces change", () => {
     setMarked(new Set([apiZ1.key]));
     setNamespaces(["ledger"]);
+    flush();
     expect(marked().size).toBe(0);
   });
 });

@@ -1,5 +1,5 @@
-import { createEffect, createMemo, createSignal, For, on, onCleanup, onMount, Show } from "solid-js";
-import { Portal } from "solid-js/web";
+import { createEffect, createMemo, createSignal, For, onSettled, Show } from "solid-js";
+import { Portal } from "@solidjs/web";
 import { rank } from "../lib/fuzzy";
 import { bind, comboLabel } from "../lib/hotkeys";
 import { holdInert, restoreFocus } from "../lib/inert";
@@ -54,7 +54,7 @@ function Palette(props: { initial: string }) {
   });
 
   const nav = createListNav(() => results().length, () => list);
-  createEffect(on(query, () => nav.reset(), { defer: true }));
+  createEffect(query, () => { nav.reset(); }, { defer: true });
 
   const run = (r: Result | undefined, additive: boolean) => {
     if (!r) return;
@@ -62,14 +62,19 @@ function Palette(props: { initial: string }) {
     void r.cmd.run({ additive });
   };
 
-  onMount(() => {
+  onSettled(() => {
     input.focus();
     input.setSelectionRange(input.value.length, input.value.length);
-    onCleanup(bind({ combo: "escape", inInputs: true, priority: 200, run: close }));
+    const unbind = bind({ combo: "escape", inInputs: true, priority: 200, run: close });
     // Modal: nothing behind it takes focus, clicks or a screen reader's attention while it is open. Closed, it gives
     // the keyboard back to what had it — unless what it ran took it elsewhere.
-    onCleanup(holdInert());
-    onCleanup(restoreFocus(back));
+    const release = holdInert();
+    const restore = restoreFocus(back);
+    return () => {
+      restore();
+      release();
+      unbind();
+    };
   });
   /** Tab and ⇧Tab move the highlight too (the field keeps the keyboard: there is nowhere else to go in the palette). */
   const onKeyDown = (e: KeyboardEvent) => {
@@ -124,11 +129,10 @@ function Palette(props: { initial: string }) {
                 </Show>
                 <button
                   id={optionId(i())}
-                  class="opt"
                   role="option"
-                  aria-selected={nav.index() === i()}
-                  tabIndex={-1}
-                  classList={{ hl: nav.index() === i() }}
+                  aria-selected={nav.index() === i() ? "true" : "false"}
+                  tabindex={-1}
+                  class={["opt", { hl: nav.index() === i() }]}
                   onMouseMove={(e) => nav.hover(i(), e)}
                   onMouseDown={(e) => e.preventDefault()}
                   onClick={(e) => run(r, e.metaKey || e.ctrlKey)}

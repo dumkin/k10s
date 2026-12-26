@@ -1,5 +1,5 @@
-import { createSignal } from "solid-js";
-import { render } from "solid-js/web";
+import { createSignal, flush } from "solid-js";
+import { render } from "@solidjs/web";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 // The engine: each read is a new copy of what it holds, as the desktop app's (JSON over IPC).
@@ -170,7 +170,9 @@ describe("Overview of a pod", () => {
     const labels = () => value(root, "Labels")!.querySelectorAll(".label-chip").length;
     expect(labels()).toBe(50);
     [...value(root, "Labels")!.querySelectorAll("button")].find((b) => b.textContent === "+2 more")!.click();
+    flush();
     value(root, "Annotations")!.querySelector("button")!.click();
+    flush();
     const note = value(root, "Annotations")!.querySelector(".selectable");
     expect(labels()).toBe(52);
     expect(note?.textContent).toBe("a note");

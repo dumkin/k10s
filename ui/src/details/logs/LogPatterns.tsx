@@ -152,7 +152,7 @@ export function LogPatterns(props: { ctx: LogCtx }) {
     for (const n of data().counts.values()) m = Math.max(m, n.count);
     return m;
   });
-  const clusters = createMemo(() => (data(), [...new Set(c.sources().byId.map((s) => s.cluster))].sort()), [], { equals: (a, b) => a.join() === b.join() });
+  const clusters = createMemo(() => (data(), [...new Set(c.sources().byId.map((s) => s.cluster))].sort()), { equals: (a, b) => a.join() === b.join() });
 
   const show = (id: number) => {
     c.setOnly(new Set([id]));
@@ -209,7 +209,7 @@ export function LogPatterns(props: { ctx: LogCtx }) {
               return Array.from(points, (v, k) => `${k === 0 ? "M" : "L"}${(k * 64) / (SPARK - 1)},${16 - (v / top) * 14}`).join(" ");
             };
             return (
-              <div class="lpat-row" classList={{ hidden: hidden(), only: only() }} title={`Latest: ${n().sample.text.replace(/\x1b\[[\d;]*m/g, "").slice(0, 400)}`}>
+              <div class={["lpat-row", { hidden: hidden(), only: only() }]} title={`Latest: ${n().sample.text.replace(/\x1b\[[\d;]*m/g, "").slice(0, 400)}`}>
                 <span class="lpat-count">
                   <span class="lpat-bar" style={{ width: `${(n().count / max()) * 100}%`, background: LEVEL_COLORS[r.level] }} />
                   <b>{count(n().count)}</b>
@@ -223,8 +223,8 @@ export function LogPatterns(props: { ctx: LogCtx }) {
                 <Show when={spread()}>
                   {(s) => (
                     <span class="lpat-spread" title={s().all.map((cl) => `${shortName(cl)}: ${count(n().clusters.get(cl) ?? 0)}`).join("\n")}>
-                      <For each={s().all}>{(cl) => <span class="sq" style={{ background: n().clusters.get(cl) ? clusterColor(cl) : undefined }} classList={{ none: !n().clusters.get(cl) }} />}</For>
-                      <span class="faint" classList={{ "tone-2": s().present.length === 1 }}>
+                      <For each={s().all}>{(cl) => <span style={{ background: n().clusters.get(cl) ? clusterColor(cl) : undefined }} class={["sq", { none: !n().clusters.get(cl) }]} />}</For>
+                      <span class={["faint", { "tone-2": s().present.length === 1 }]}>
                         {s().note}
                       </span>
                     </span>

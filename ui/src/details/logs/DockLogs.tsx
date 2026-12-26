@@ -27,10 +27,7 @@ export function DockLogs(props: { id: number; spec: LogsTabSpec }) {
       }
       for (const { feed } of feeds) for (const p of podsOf(feed.rows(), feed.columns())) out.set(`${p.cluster}/${p.namespace}/${p.name}`, p);
       return [...out.values()].sort((a, b) => a.cluster.localeCompare(b.cluster) || a.name.localeCompare(b.name));
-    },
-    [],
-    { equals: samePods },
-  );
+    }, { equals: samePods });
   const names = createMemo(() => [...new Set([...pods().flatMap((p) => p.containers ?? []), ...templateContainers])].sort());
   const [container, setContainer] = createSignal(spec.container ?? DEFAULT);
   const containersOf = (p: StreamPod) => {
@@ -55,7 +52,7 @@ export function DockLogs(props: { id: number; spec: LogsTabSpec }) {
         saveName={() => `${spec.title.replace(/[^\w.-]+/g, "-")}-${shortName(spec.cluster)}`}
         hasKeyboard={() => visible() && focusInDock() && !modalOpen()}
         onSummary={(s) =>
-          setTermStatus(props.id, s.tone === "err" ? { state: "ended", error: true, message: s.text } : s.tone === "ok" ? { state: "open" } : s.text === "ended" ? { state: "ended" } : { state: s.tone === "warn" ? "waiting" : "connecting", message: s.text })
+          setTermStatus((draft) => { draft[props.id] = s.tone === "err" ? { state: "ended", error: true, message: s.text } : s.tone === "ok" ? { state: "open" } : s.text === "ended" ? { state: "ended" } : { state: s.tone === "warn" ? "waiting" : "connecting", message: s.text }; })
         }
         controls={
           <select class="input" value={container()} onChange={(e) => setContainer(e.currentTarget.value)} title="Containers: each pod's first one, all of them, or one by name">

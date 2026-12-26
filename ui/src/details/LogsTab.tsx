@@ -1,4 +1,4 @@
-import { createEffect, createMemo, createSignal, For, Show } from "solid-js";
+import { createMemo, createSignal, For, Show } from "solid-js";
 import { Icon } from "../components/Icon";
 import type { DetailProps } from "../registry/details";
 import { isMultiCluster, selectedClusters, shortName } from "../state/clusters";
@@ -51,20 +51,17 @@ export function LogsTab(props: DetailProps) {
     if (!o) return undefined;
     return isPod() ? o.spec : (o.spec?.template?.spec ?? o.spec?.jobTemplate?.spec?.template?.spec);
   });
-  const mainContainers = createMemo(() => ((podSpec()?.containers ?? []) as K8sObject[]).map((c) => c.name as string), [], { equals: (a, b) => a.join() === b.join() });
-  const initContainers = createMemo(() => ((podSpec()?.initContainers ?? []) as K8sObject[]).map((c) => c.name as string), [], { equals: (a, b) => a.join() === b.join() });
+  const mainContainers = createMemo(() => ((podSpec()?.containers ?? []) as K8sObject[]).map((c) => c.name as string), { equals: (a, b) => a.join() === b.join() });
+  const initContainers = createMemo(() => ((podSpec()?.initContainers ?? []) as K8sObject[]).map((c) => c.name as string), { equals: (a, b) => a.join() === b.join() });
 
-  const [container, setContainer] = createSignal<string | null>(null);
   // Default: kubectl's default-container annotation, else the first container. Without a pod template (a service):
   // every pod's own containers.
-  createEffect(() => {
-    if (container() !== null) return;
+  const [container, setContainer] = createSignal<string | null>(() => {
     if (!mainContainers().length) {
-      if (obj.value() && !podSpec()) setContainer(ALL);
-      return;
+      return obj.value() && !podSpec() ? ALL : null;
     }
     const preferred = obj.value()?.metadata?.annotations?.["kubectl.kubernetes.io/default-container"];
-    setContainer(mainContainers().length === 1 ? mainContainers()[0] : mainContainers().includes(preferred) ? preferred : ALL);
+    return mainContainers().length === 1 ? mainContainers()[0] : mainContainers().includes(preferred) ? preferred : ALL;
   });
   const [allClusters, setAllClusters] = createSignal(false);
 
@@ -85,10 +82,7 @@ export function LogsTab(props: DetailProps) {
         return [{ cluster: props.row.cl, namespace: props.row.ns ?? "", name: props.row.n, uid: props.row.u, created: props.row.t, restarts }];
       }
       return podsOf(pods.rows(), pods.columns());
-    },
-    [],
-    { equals: samePods },
-  );
+    }, { equals: samePods });
 
   // "All containers": each pod's own, else the template's.
   const containersOf = (p: StreamPod) => {
@@ -118,7 +112,7 @@ export function LogsTab(props: DetailProps) {
             </select>
           </Show>
           <Show when={!isPod() && isMultiCluster()}>
-            <button class="btn sm ghost" classList={{ on: allClusters() }} onClick={() => setAllClusters(!allClusters())} title="Stream the same workload from every selected cluster">
+            <button class={["btn sm ghost", { on: allClusters() }]} onClick={() => setAllClusters(!allClusters())} title="Stream the same workload from every selected cluster">
               <Icon name="layers" size={12} />
               <span class="lbl-wide">All clusters</span>
             </button>

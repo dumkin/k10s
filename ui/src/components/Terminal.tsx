@@ -1,7 +1,7 @@
 import "@xterm/xterm/css/xterm.css";
 import { FitAddon } from "@xterm/addon-fit";
 import { type ITheme, Terminal } from "@xterm/xterm";
-import { createEffect, on, onCleanup, onMount } from "solid-js";
+import { createEffect, onSettled } from "solid-js";
 import { backend, type TermMessage, type TermSession, type TermSize } from "../lib/backend";
 import { setTermStatus, type TermTab } from "../state/dock";
 
@@ -86,14 +86,14 @@ export function TerminalView(props: { tab: TermTab; visible: boolean }) {
           term.write(decode(m.d), () => self?.ack(m.n));
           break;
         case "state":
-          setTermStatus(id, (prev) => ({ state: m.state, message: m.message, pod: m.pod ?? prev?.pod, container: m.container ?? prev?.container }));
+          setTermStatus((draft) => { const prev = draft[id]; draft[id] = { state: m.state, message: m.message, pod: m.pod ?? prev?.pod, container: m.container ?? prev?.container }; });
           if (m.state !== "open" && m.message) term.write(dim(`${m.message}…`) + "\r\n");
           if (m.state === "open" && props.visible) term.focus();
           break;
         case "end": {
           ended = true;
           session = undefined;
-          setTermStatus(id, (prev) => ({ ...prev, state: "ended", code: m.code, error: m.error, message: m.message }));
+          setTermStatus((draft) => { draft[id] = { ...draft[id], state: "ended", code: m.code, error: m.error, message: m.message }; });
           const how = m.error ? `\x1b[31m${m.message ?? "the session failed"}\x1b[0m` : dim(`[exited${m.code != null ? ` with code ${m.code}` : ""}]`);
           term.write(`\r\n${how}\r\n`);
           if (restartable) term.write(dim("Press Enter to start a new session.") + "\r\n");
@@ -132,7 +132,7 @@ export function TerminalView(props: { tab: TermTab; visible: boolean }) {
     } else if (dims.rows !== term.rows) refit();
   };
 
-  onMount(() => {
+  onSettled(() => {
     term.open(el);
     refit();
     term.onData((data) => {
@@ -149,29 +149,24 @@ export function TerminalView(props: { tab: TermTab; visible: boolean }) {
     const themed = new MutationObserver(() => (term.options.theme = themeColors()));
     themed.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
     start();
-    onCleanup(() => {
+    return () => {
       clearTimeout(settling);
       resized.disconnect();
       themed.disconnect();
       session?.close();
       term.dispose();
-    });
+    };
   });
 
   // Shown (its tab picked, the dock opened): fit it to the box it got and give it the keyboard — unless the keyboard
   // is on the dock's tabs (← → going along them): it stays there.
-  createEffect(
-    on(
-      () => props.visible,
-      (visible) => {
-        if (!visible) return;
-        requestAnimationFrame(() => {
-          refit();
-          if (!document.activeElement?.closest(".dock-tabs")) term.focus();
-        });
-      },
-    ),
-  );
+  createEffect(() => props.visible, (visible) => {
+    if (!visible) return;
+    requestAnimationFrame(() => {
+      refit();
+      if (!document.activeElement?.closest(".dock-tabs")) term.focus();
+    });
+  });
 
   return <div class="term" ref={el} data-own-keys onMouseDown={() => term.focus()} />;
 }

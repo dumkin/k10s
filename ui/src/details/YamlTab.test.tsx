@@ -1,4 +1,4 @@
-import { render } from "solid-js/web";
+import { render } from "@solidjs/web";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
 const engine = vi.hoisted(() => ({

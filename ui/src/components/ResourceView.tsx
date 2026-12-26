@@ -1,4 +1,4 @@
-import { batch, createEffect, createMemo, createSignal, For, Index, Match, on, onCleanup, onMount, Show, Switch } from "solid-js";
+import { createEffect, createMemo, createSignal, For, Match, onSettled, Show, Switch } from "solid-js";
 import type { Column } from "../lib/backend";
 import { type Binding, bindAll, comboLabel, isMac, withKeys } from "../lib/hotkeys";
 import { isAuthFailure, isAuthFailureMessage, isError, isForbidden } from "../lib/k8s";
@@ -74,7 +74,7 @@ export function ResourceView() {
     text: filter,
     pick: (f) => {
       setFilter(f);
-      rememberFilter();
+      rememberFilter(f);
     },
     forget: (f) => (f === null ? recentFilters.clear() : recentFilters.forget(f)),
     title: "Recent filters",
@@ -151,7 +151,9 @@ export function ResourceView() {
   /** The age column to sort by (`⇧A`): Events have "last seen" instead. */
   const ageColumn = () => (model.columns().some((c) => c.id === "age") ? "age" : mainView.columns().some((c) => c.id === "lastSeen") ? "lastSeen" : undefined);
 
-  onMount(() => {
+  let bindNewCommands = () => {};
+  createEffect(keyCommands, () => bindNewCommands(), { defer: true });
+  onSettled(() => {
     const page = () => table?.pageSize() ?? 20;
     const base: ViewBinding[] = [
       { id: "table.down", run: () => moveBy(1) },
@@ -292,10 +294,8 @@ export function ResourceView() {
         }
         const k = selectedKey();
         if (!k || !tabsFor(resourceKey(), currentResource()).some((t) => t.id === tab.id)) return false;
-        batch(() => {
-          openDetails(k);
-          setDetailsTab(tab.id);
-        });
+        openDetails(k);
+        setDetailsTab(tab.id);
       },
     });
     // Action keys (restart, scale, delete, copy…) act on the current selection. Actions that share a key go by the
@@ -328,8 +328,7 @@ export function ResourceView() {
     const scoped = (list: ViewBinding[]) => list.map(({ anywhere, ...b }) => ({ ...b, when: () => (anywhere ? !overlayOpen() : tableFocused()) && (b.when?.() ?? true) }));
     const offs = [bindAll(scoped([...base, ...newKeys()]))];
     // A tab or an action registered later comes with a command of the keymap: its key is bound then (after the others).
-    createEffect(on(keyCommands, () => void offs.push(bindAll(scoped(newKeys()))), { defer: true }));
-    onCleanup(() => offs.forEach((off) => off()));
+    bindNewCommands = () => { offs.push(bindAll(scoped(newKeys()))); };
 
     // Mouse buttons 4/5 (back/forward). `mouseup` is where browsers navigate; cancelling it keeps the
     // dev-mode page (and WebViews that would) from leaving the app.
@@ -339,11 +338,19 @@ export function ResourceView() {
       if (!overlayOpen()) void (e.button === 3 ? goBack() : goForward());
     };
     window.addEventListener("mouseup", onMouseUp);
-    onCleanup(() => window.removeEventListener("mouseup", onMouseUp));
-    onCleanup(setHistoryRowName((key) => mainView.rowByKey(key)?.n));
-    onCleanup(setFilterShows(showsRows));
-    onCleanup(registerCommands(viewCommands));
-    onCleanup(addHintPanel(() => <NamespaceKeysHint />));
+    const removeRowName = setHistoryRowName((key) => mainView.rowByKey(key)?.n);
+    const removeFilterLookup = setFilterShows(showsRows);
+    const unregister = registerCommands(viewCommands);
+    const removeHints = addHintPanel(() => <NamespaceKeysHint />);
+    return () => {
+      bindNewCommands = () => {};
+      removeRowName();
+      removeFilterLookup();
+      removeHints();
+      unregister();
+      window.removeEventListener("mouseup", onMouseUp);
+      offs.forEach((off) => off());
+    };
   });
 
   /** The palette's way to what is otherwise clicked in this view: sorting, the cluster pills, full view. */
@@ -416,16 +423,10 @@ export function ResourceView() {
   // Right-click on a marked row acts on all visible marks; on any other row, on that row alone.
   // The menu's target is fixed; drop it once the view changes or another overlay takes over.
   // So is the menu of recent filters: what it would apply was for the view being left.
-  createEffect(
-    on(
-      [resourceKey, selectedClusters, namespaces, paletteOpen, pickerOpen],
-      () => {
-        setMenu(null);
-        recent.hide();
-      },
-      { defer: true },
-    ),
-  );
+  createEffect(() => [resourceKey(), selectedClusters(), namespaces(), paletteOpen(), pickerOpen()] as const, () => {
+    setMenu(null);
+    recent.hide();
+  }, { defer: true });
 
   const onContextMenu = (row: UIRow, e: MouseEvent) => {
     const rows = marked().has(row.key) ? targets() : [row];
@@ -477,7 +478,7 @@ export function ResourceView() {
               placeholder="Filter  ·  !exclude  ·  label=value"
               aria-label="Filter"
               role="combobox"
-              aria-expanded={recent.shown()}
+              aria-expanded={recent.shown() ? "true" : "false"}
               aria-controls={recent.shown() ? recent.listId : undefined}
               aria-activedescendant={recent.activeId()}
               aria-autocomplete="list"
@@ -507,13 +508,12 @@ export function ResourceView() {
                 {targets().length} marked{hiddenMarks() ? ` · ${hiddenMarks()} hidden` : ""}
               </span>
               {/* By position: the actions are made anew as the clusters answer access checks; a focused button stays. */}
-              <Index each={actionsFor(actionCtx()).filter((a) => a.multi)}>
+              <For keyed={false} each={actionsFor(actionCtx()).filter((a) => a.multi)}>
                 {(a) => (
                   <button
-                    class="btn sm ghost"
                     // Off in read-only mode or without the permission: greyed out, a lock, its tooltip says why (not
                     // `disabled`: see DetailsPanel). Allowed on some of the marks only: the tooltip says which are left out.
-                    classList={{ locked: !!a().disabled, rbac: a().lock === "rbac" }}
+                    class={["btn sm ghost", { locked: !!a().disabled, rbac: a().lock === "rbac" }]}
                     aria-disabled={a().disabled ? "true" : undefined}
                     aria-label={actionTitle(a(), actionCtx())}
                     style={a().danger ? { color: "var(--err)" } : undefined}
@@ -526,7 +526,7 @@ export function ResourceView() {
                     <Icon name={a().icon} size={12} />
                   </button>
                 )}
-              </Index>
+              </For>
               <button
                 class="btn sm ghost"
                 onClick={clearMarks}
@@ -540,18 +540,17 @@ export function ResourceView() {
               </button>
             </Show>
             <button
-              class="btn ghost icon"
-              classList={{ on: !!columnsAnchor() }}
+              class={["btn ghost icon", { on: !!columnsAnchor() }]}
               title="Columns"
               aria-label="Columns"
               aria-haspopup="menu"
-              aria-expanded={!!columnsAnchor()}
+              aria-expanded={columnsAnchor() ? "true" : "false"}
               onClick={(e) => setColumnsAnchor(e.currentTarget)}
             >
               <Icon name="columns" size={15} />
             </button>
           </div>
-          <span class="progress-line" classList={{ on: mainView.loading() }} role="progressbar" aria-label={`Loading ${title().toLowerCase()}`} aria-hidden={!mainView.loading()} />
+          <span class={["progress-line", { on: mainView.loading() }]} role="progressbar" aria-label={`Loading ${title().toLowerCase()}`} aria-hidden={!mainView.loading() ? "true" : "false"} />
         </div>
 
         <Show when={showStrip()}>
@@ -573,9 +572,8 @@ export function ResourceView() {
                 };
                 return (
                   <button
-                    class="cluster-pill"
-                    classList={{ error: st().state === "error" || st().state === "conn", forbidden: st().state === "forbidden", "hidden-rows": hidden() }}
-                    aria-pressed={st().state === "ready" || st().state === "partial" || st().state === "loading" ? !hidden() : undefined}
+                    class={["cluster-pill", { error: st().state === "error" || st().state === "conn", forbidden: st().state === "forbidden", "hidden-rows": hidden() }]}
+                    aria-pressed={(st().state === "ready" || st().state === "partial" || st().state === "loading" ? !hidden() : undefined) ? "true" : "false"}
                     title={title()}
                     data-hint={key()}
                     data-hint-ctx="table"
@@ -651,8 +649,8 @@ export function ResourceView() {
             </div>
             <For each={[...mainView.columns(), ...(extraColumns(resourceKey()) as Column[])]} fallback={<div class="opt faint">No extra columns</div>}>
               {(c) => (
-                <button class="opt" role="menuitemcheckbox" aria-checked={isColumnVisible(c)} onClick={() => setColumnVisible(c.id, !isColumnVisible(c))}>
-                  <span class="check" classList={{ on: isColumnVisible(c) }} aria-hidden="true">
+                <button class="opt" role="menuitemcheckbox" aria-checked={isColumnVisible(c) ? "true" : "false"} onClick={() => setColumnVisible(c.id, !isColumnVisible(c))}>
+                  <span class={["check", { on: isColumnVisible(c) }]} aria-hidden="true">
                     <Icon name="check" size={11} strokeWidth={3} />
                   </span>
                   <span>{c.title}</span>
@@ -674,7 +672,7 @@ function NamespaceKeysHint() {
   if (!tableHasKeyboard()) return null;
   const current = namespaces();
   const key = (k: string, name: string, on: boolean) => (
-    <span class="khd-key" classList={{ on }}>
+    <span class={["khd-key", { on }]}>
       <span class="kbd">{k}</span>
       <span class="ellipsis">{name}</span>
     </span>

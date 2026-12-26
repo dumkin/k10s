@@ -1,4 +1,5 @@
-import { createEffect, createMemo, createSignal, For, type JSX, on, onCleanup, onMount, Show } from "solid-js";
+import { createEffect, createMemo, createSignal, For, onSettled, Show } from "solid-js";
+import { type JSX } from "@solidjs/web";
 import { Icon } from "../../components/Icon";
 import { type Half, type PairDiff, type Path, pathKey } from "../../lib/compare/diff";
 import { bindAll, withKeys } from "../../lib/hotkeys";
@@ -17,10 +18,10 @@ type Item = { k: "row"; row: number } | { k: "line"; row: number; side: "l" | "r
 /** A line's text, highlighted as YAML, its changed part marked. */
 function HalfText(props: { half?: Half }) {
   return (
-    <Show when={props.half}>
+    <Show when={props.half} keyed>
       {(h) => {
-        const tokens = tokenizeLine(h().text, !!h().block);
-        const [s, e] = h().spans?.[0] ?? [0, 0];
+        const tokens = tokenizeLine(h.text, !!h.block);
+        const [s, e] = h.spans?.[0] ?? [0, 0];
         let at = 0;
         return (
           <For each={tokens}>
@@ -67,13 +68,7 @@ export function DiffView(props: DiffViewProps) {
   const [width, setWidth] = createSignal(800);
   /** Folds opened, by the row they start at. */
   const [open, setOpen] = createSignal<ReadonlySet<number>>(new Set());
-  createEffect(
-    on(
-      () => props.pairKey,
-      () => setOpen(new Set<number>()),
-      { defer: true },
-    ),
-  );
+  createEffect(() => props.pairKey, () => { setOpen(new Set<number>()); }, { defer: true });
 
   /** Rows, and folds of the unchanged ones far from any change. */
   const groups = createMemo(() => {
@@ -176,49 +171,59 @@ export function DiffView(props: DiffViewProps) {
     setCurrent(next);
     scrollToItem(s[next]);
   };
-  createEffect(on(starts, () => setCurrent(-1), { defer: true }));
+  createEffect(starts, () => { setCurrent(-1); }, { defer: true });
 
   // Where a field starts: the nearest one around it that is there (an item removed on one side, a path not lined up).
-  const [flash, setFlash] = createSignal<number>();
-  createEffect(
-    on(
-      () => props.jump,
-      (j) => {
-        if (!j) return;
-        let row: number | undefined;
-        for (let n = j.path.length; n >= 0 && row === undefined; n--) row = props.diff.anchors.get(pathKey(j.path.slice(0, n)));
-        if (row === undefined) return;
-        const folded = groups().find((g) => "fold" in g && g.fold[0] <= row! && row! < g.fold[1]) as { fold: [number, number] } | undefined;
-        if (folded) setOpen((prev) => new Set([...prev, folded.fold[0]]));
-        const i = items().findIndex((it) => it.k !== "fold" && it.row === row);
-        if (i < 0) return;
-        el.scrollTop = Math.max(0, i * LINE_H - el.clientHeight / 3);
-        setFlash(row);
-        const t = setTimeout(() => setFlash(undefined), 1500);
-        onCleanup(() => clearTimeout(t));
-      },
-    ),
-  );
+  const [flash, setFlash] = createSignal<{ row: number }>();
+  const [pending, setPending] = createSignal(() => props.jump);
+  createEffect(() => {
+    const j = pending();
+    if (!j) return;
+    let row: number | undefined;
+    for (let n = j.path.length; n >= 0 && row === undefined; n--) row = props.diff.anchors.get(pathKey(j.path.slice(0, n)));
+    if (row === undefined) return;
+    const folded = groups().find((g) => "fold" in g && g.fold[0] <= row! && row! < g.fold[1]) as { fold: [number, number] } | undefined;
+    const i = folded ? -1 : items().findIndex((it) => it.k !== "fold" && it.row === row);
+    return { row, folded, i };
+  }, (target) => {
+    if (!target) return;
+    const { row, folded, i } = target;
+    // The line has no index until the fold has actually opened.
+    if (folded) {
+      setOpen((prev) => new Set([...prev, folded.fold[0]]));
+      return;
+    }
+    setPending(null);
+    if (i < 0) return;
+    el.scrollTop = Math.max(0, i * LINE_H - el.clientHeight / 3);
+    setFlash({ row });
+  });
+  createEffect(flash, (at) => {
+    if (!at) return;
+    const t = setTimeout(() => setFlash(undefined), 1500);
+    return () => clearTimeout(t);
+  });
 
-  onMount(() => {
+  onSettled(() => {
     const ro = new ResizeObserver(() => {
       setHeight(el.offsetHeight);
       setWidth(el.offsetWidth);
     });
     ro.observe(el);
-    onCleanup(() => ro.disconnect());
-    onCleanup(
-      bindAll([
+    const unbind = bindAll([
         { id: "diff.next-change", when: detailsHaveKeyboard, run: () => go(1) },
         { id: "diff.previous-change", when: detailsHaveKeyboard, run: () => go(-1) },
-      ]),
-    );
+      ]);
+    return () => {
+      unbind();
+      ro.disconnect();
+    };
   });
 
   const lineClass = (it: Item, i: number) => {
     if (it.k === "fold") return "dv-fold";
     const row = props.diff.rows[it.row];
-    const marked = (it.row === flash() ? " flash" : "") + (starts()[current()] === i ? " current" : "");
+    const marked = (it.row === flash()?.row ? " flash" : "") + (starts()[current()] === i ? " current" : "");
     if (it.k === "row") return `dv-row ${row.t}${marked}`;
     return `dv-row u ${it.side === "l" ? "minus" : it.side === "r" ? "plus" : ""}${marked}`;
   };
@@ -253,7 +258,7 @@ export function DiffView(props: DiffViewProps) {
           </button>
         </Show>
       </div>
-      <div class="code dv-body" classList={{ unified: !props.split }} ref={el} tabIndex={0} style={style()} onScroll={() => setTop(el.scrollTop)}>
+      <div class={["code dv-body", { unified: !props.split }]} ref={el} tabindex={0} style={style()} onScroll={() => setTop(el.scrollTop)}>
         <div style={{ height: `${items().length * LINE_H}px`, position: "relative" }}>
           <div class="lines" style={{ transform: `translateY(${start() * LINE_H}px)` }}>
             <For each={visible()}>
@@ -267,27 +272,27 @@ export function DiffView(props: DiffViewProps) {
                           {`${x.to - x.from} unchanged line${x.to - x.from === 1 ? "" : "s"}`}
                         </div>
                       );
-                    const row = props.diff.rows[x.row];
+                    const row = () => props.diff.rows[x.row];
                     if (x.k === "row")
                       return (
                         <div class={lineClass(x, i)}>
-                          <span class="dv-n">{row.l?.n ?? ""}</span>
-                          <span class="dv-t l" classList={{ void: !row.l }}>
-                            <HalfText half={row.l} />
+                          <span class="dv-n">{row().l?.n ?? ""}</span>
+                          <span class={["dv-t l", { void: !row().l }]}>
+                            <HalfText half={row().l} />
                           </span>
-                          <span class="dv-n">{row.r?.n ?? ""}</span>
-                          <span class="dv-t r" classList={{ void: !row.r }}>
-                            <HalfText half={row.r} />
+                          <span class="dv-n">{row().r?.n ?? ""}</span>
+                          <span class={["dv-t r", { void: !row().r }]}>
+                            <HalfText half={row().r} />
                           </span>
                         </div>
                       );
                     return (
                       <div class={lineClass(x, i)}>
-                        <span class="dv-n">{x.side !== "r" ? (row.l?.n ?? "") : ""}</span>
-                        <span class="dv-n">{x.side !== "l" ? (row.r?.n ?? "") : ""}</span>
+                        <span class="dv-n">{x.side !== "r" ? (row().l?.n ?? "") : ""}</span>
+                        <span class="dv-n">{x.side !== "l" ? (row().r?.n ?? "") : ""}</span>
                         <span class="dv-sign">{x.side === "l" ? "−" : x.side === "r" ? "+" : ""}</span>
                         <span class="dv-t">
-                          <HalfText half={x.side === "r" ? row.r : row.l} />
+                          <HalfText half={x.side === "r" ? row().r : row().l} />
                         </span>
                       </div>
                     );

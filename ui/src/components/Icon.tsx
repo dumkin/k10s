@@ -1,4 +1,4 @@
-import type { JSX } from "solid-js";
+import { type JSX } from "@solidjs/web";
 
 // 24×24 stroke icons (inner SVG markup). Static strings → zero runtime cost, tree-shaken by name use.
 const ICONS = {

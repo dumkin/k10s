@@ -28,7 +28,7 @@ export function Overview(props: DetailProps) {
   const kind = () => o()?.kind as string | undefined;
   // The panel keeps showing the previous object until this one is here (or could not be read).
   const ready = deferReady();
-  createEffect(() => (o() || obj.error()) && ready());
+  createEffect(() => o() || obj.error(), (loaded) => { loaded && ready(); });
 
   return (
     <Show when={o()} fallback={<Show when={obj.error()}>{(e) => <div class="section error-text">{errorMessage(e())}</div>}</Show>}>
@@ -235,11 +235,19 @@ function ContainerCard(props: { c: K8sObject; status?: K8sObject; init?: boolean
   );
 }
 
+/** Keep cached reads across watch updates within one namespace. */
+function refLoaderFor(cluster: () => string, namespace: () => string) {
+  const scope = createMemo(() => ({ cluster: cluster(), ns: namespace() }), {
+    equals: (a, b) => a.cluster === b.cluster && a.ns === b.ns,
+  });
+  return createMemo(() => createRefLoader(scope().cluster, scope().ns));
+}
+
 function PodSection(props: { o: K8sObject; cluster: string }) {
   const spec = () => props.o.spec ?? {};
   const status = () => props.o.status ?? {};
   const namespace = () => props.o.metadata?.namespace ?? "default";
-  const load = createRefLoader(props.cluster, namespace());
+  const load = refLoaderFor(() => props.cluster, namespace);
   const statusOf = (name: string, init = false) => ((init ? status().initContainerStatuses : status().containerStatuses) as K8sObject[] | undefined)?.find((s) => s.name === name);
   const forward = (port: number) => void startForward({ cluster: props.cluster, namespace: namespace(), resource: "pods", name: props.o.metadata?.name, port }, openInBrowser());
   return (
@@ -271,9 +279,9 @@ function PodSection(props: { o: K8sObject; cluster: string }) {
       <Section title={`Containers · ${(spec().containers ?? []).length}`}>
         <div class="cards">
           <For each={spec().initContainers as K8sObject[] | undefined}>
-            {(c) => <ContainerCard c={c} status={statusOf(c.name, true)} init sidecar={c.restartPolicy === "Always"} forward={forward} cluster={props.cluster} namespace={namespace()} load={load} pod={props.o} />}
+              {(c) => <ContainerCard c={c} status={statusOf(c.name, true)} init sidecar={c.restartPolicy === "Always"} forward={forward} cluster={props.cluster} namespace={namespace()} load={load()} pod={props.o} />}
           </For>
-          <For each={spec().containers as K8sObject[] | undefined}>{(c) => <ContainerCard c={c} status={statusOf(c.name)} forward={forward} cluster={props.cluster} namespace={namespace()} load={load} pod={props.o} />}</For>
+          <For each={spec().containers as K8sObject[] | undefined}>{(c) => <ContainerCard c={c} status={statusOf(c.name)} forward={forward} cluster={props.cluster} namespace={namespace()} load={load()} pod={props.o} />}</For>
         </div>
       </Section>
       <VolumesSection spec={spec()} cluster={props.cluster} namespace={namespace()} />
@@ -344,7 +352,7 @@ function WorkloadSection(props: { o: K8sObject; cluster: string }) {
   const template = () => (spec().template?.spec ?? {}) as K8sObject;
   const containers = () => (template().containers ?? []) as K8sObject[];
   const namespace = () => props.o.metadata?.namespace ?? "default";
-  const load = createRefLoader(props.cluster, namespace());
+  const load = refLoaderFor(() => props.cluster, namespace);
   return (
     <>
       <Section title={kind()}>
@@ -373,9 +381,9 @@ function WorkloadSection(props: { o: K8sObject; cluster: string }) {
         <Section title="Template">
           <div class="cards">
             <For each={template().initContainers as K8sObject[] | undefined}>
-              {(c) => <ContainerCard c={c} init sidecar={c.restartPolicy === "Always"} cluster={props.cluster} namespace={namespace()} load={load} />}
+              {(c) => <ContainerCard c={c} init sidecar={c.restartPolicy === "Always"} cluster={props.cluster} namespace={namespace()} load={load()} />}
             </For>
-            <For each={containers()}>{(c) => <ContainerCard c={c} cluster={props.cluster} namespace={namespace()} load={load} />}</For>
+            <For each={containers()}>{(c) => <ContainerCard c={c} cluster={props.cluster} namespace={namespace()} load={load()} />}</For>
           </div>
         </Section>
       </Show>

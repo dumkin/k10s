@@ -1,4 +1,4 @@
-import { createMemo, createSignal, For, onCleanup, onMount, Show } from "solid-js";
+import { createMemo, createSignal, For, onSettled, Show } from "solid-js";
 import { backend, type Cell, type MetricsHistory, type MetricsKind, type MetricsStatus } from "../lib/backend";
 import { bytes, cpu } from "../lib/format";
 import { now } from "../state/ui";
@@ -29,7 +29,7 @@ export function UsageSection(props: { row: UIRow; kind: MetricsKind }) {
   const [history, setHistory] = createSignal<MetricsHistory | null>(null);
   const ns = () => (props.kind === "pods" ? (props.row.ns ?? "") : "");
 
-  onMount(() => {
+  onSettled(() => {
     const row = props.row;
     const refresh = () =>
       void backend()
@@ -41,7 +41,7 @@ export function UsageSection(props: { row: UIRow; kind: MetricsKind }) {
       setLatest(it ? { at: m.at, cpu: it[2], mem: it[3] } : undefined);
       refresh();
     });
-    onCleanup(() => sub.close());
+    return () => sub.close();
   });
 
   const bounds = createMemo(() =>

@@ -1,4 +1,4 @@
-import { createRoot, createEffect } from "solid-js";
+import { createEffect, createRoot, flush } from "solid-js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { PrefsSnapshot } from "./backend";
 import type { KeyId } from "./keymap";
@@ -92,6 +92,7 @@ describe("the keys of commands", () => {
     // A command that comes later (an action's) gets what the settings give it too.
     expect(keymap.keysOf("action.delete")).toEqual([]);
     keymap.registerKeyCommand({ id: "action.delete", scope: "table", title: "Delete", defaults: ["ctrl+d"] });
+    flush();
     expect(keymap.keysOf("action.delete")).toEqual(["mod+backspace"]);
     // Others keep their own.
     expect(keymap.keysOf("logs.pause")).toEqual(["s"]);
@@ -133,17 +134,18 @@ describe("the keys of commands", () => {
     const seen: (readonly string[])[] = [];
     const changes = vi.fn();
     const dispose = createRoot((d) => {
-      createEffect(() => seen.push(keymap.keysOf("logs.wrap")));
-      createEffect(() => changes(keymap.keymap()));
+      createEffect(() => keymap.keysOf("logs.wrap"), (keys) => { seen.push(keys); });
+      createEffect(keymap.keymap, (value) => { changes(value); });
       return d;
     });
-    persist.settingsEdited({ theme: "light", keys: { logs: { wrap: "alt+w" } } }, null);
-    persist.settingsEdited({ theme: "light", keys: { logs: { wrap: ["ctrl+w", "w"] } } }, null);
-    persist.settingsEdited({ theme: "light", keys: { logs: { wrap: null } } }, null);
+    flush();
+    flush(() => persist.settingsEdited({ theme: "light", keys: { logs: { wrap: "alt+w" } } }, null));
+    flush(() => persist.settingsEdited({ theme: "light", keys: { logs: { wrap: ["ctrl+w", "w"] } } }, null));
+    flush(() => persist.settingsEdited({ theme: "light", keys: { logs: { wrap: null } } }, null));
     // Taken out of the file: its own key again.
-    persist.settingsEdited({ theme: "light" }, null);
+    flush(() => persist.settingsEdited({ theme: "light" }, null));
     // A file that can't be read leaves the keys as they are.
-    persist.settingsEdited({}, "expected value at line 3 column 9");
+    flush(() => persist.settingsEdited({}, "expected value at line 3 column 9"));
     expect(seen).toEqual([["alt+w"], ["ctrl+w", "w"], [], ["w"]]);
     expect(changes).toHaveBeenCalledTimes(4);
     dispose();

@@ -1,4 +1,4 @@
-import { Index, Show } from "solid-js";
+import { For, Show } from "solid-js";
 import { keyLabel } from "../lib/hotkeys";
 import { keyOf } from "../lib/keymap";
 import { type ActionContext, actionKeyId, actionLabel, type ResourceAction } from "../registry/actions";
@@ -13,16 +13,15 @@ export function ActionMenuItems(props: { actions: ResourceAction[]; ctx: ActionC
   // By position, not by object: the actions are made anew whenever the cluster answers an access check, and the item
   // with the keyboard must stay the same element (a new one would drop the focus).
   return (
-    <Index each={props.actions}>
+    <For keyed={false} each={props.actions}>
       {(a, i) => (
         <>
           <Show when={a().danger && i > 0}>
             <div class="menu-sep" role="separator" />
           </Show>
           <button
-            class="opt"
             role="menuitem"
-            classList={{ danger: !!a().danger, locked: !!a().disabled, rbac: a().lock === "rbac" }}
+            class={["opt", { danger: !!a().danger, locked: !!a().disabled, rbac: a().lock === "rbac" }]}
             aria-disabled={a().disabled ? "true" : undefined}
             title={a().disabled ? a().disabledReason : a().note}
             data-key={a().disabled ? undefined : keyOf(actionKeyId(a()))}
@@ -42,6 +41,6 @@ export function ActionMenuItems(props: { actions: ResourceAction[]; ctx: ActionC
           </button>
         </>
       )}
-    </Index>
+    </For>
   );
 }

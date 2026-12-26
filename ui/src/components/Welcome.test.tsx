@@ -1,4 +1,5 @@
-import { render } from "solid-js/web";
+import { flush } from "solid-js";
+import { render } from "@solidjs/web";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ClusterInfo, ContextList } from "../lib/backend";
 
@@ -81,6 +82,7 @@ describe("Welcome", () => {
     expect(root.textContent).toContain("Nothing is connected until you pick");
 
     button(root, "Select clusters")!.click();
+    flush();
     expect(ui.pickerOpen()).toBe("clusters");
 
     // Names that only share a trailing number are no zone group: one click would connect them all.
@@ -88,6 +90,7 @@ describe("Welcome", () => {
     expect(chips).toEqual(["prod-eu · z1 z2 z3"]);
 
     button(root, "prod-eu · z1 z2 z3")!.click();
+    flush();
     expect(clusters.selectedClusters()).toEqual(["prod-eu-z1", "prod-eu-z2", "prod-eu-z3"]);
     expect(clusters.needsWelcome()).toBe(false);
   });

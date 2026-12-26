@@ -36,7 +36,7 @@ export function EventsTab(props: DetailProps) {
   const namespace = () => eventsSpec(props).namespaces[0];
   // The panel keeps showing the previous object until the watch has answered (with events, none, or an error).
   const ready = deferReady();
-  createEffect(() => (!feed.loading() || events().length || error()) && ready());
+  createEffect(() => !feed.loading() || events().length || error(), (loaded) => { loaded && ready(); });
 
   return (
     <Show

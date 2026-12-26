@@ -1,4 +1,5 @@
-import { ErrorBoundary, type JSX, untrack } from "solid-js";
+import { createEffect, Errored } from "solid-js";
+import { type JSX } from "@solidjs/web";
 import { reportError } from "../lib/errors";
 import { Icon } from "./Icon";
 
@@ -8,10 +9,10 @@ import { Icon } from "./Icon";
  */
 export function Boundary(props: { where: string; children: JSX.Element; silent?: boolean; onError?: () => void }) {
   return (
-    <ErrorBoundary
+    <Errored
       fallback={(err, reset) => {
-        untrack(() => {
-          reportError(err, props.where);
+        createEffect(err, (error) => {
+          reportError(error, props.where);
           if (props.onError) queueMicrotask(props.onError);
         });
         if (props.silent) return null;
@@ -20,7 +21,7 @@ export function Boundary(props: { where: string; children: JSX.Element; silent?:
             <Icon name="alert" size={16} />
             <div class="grow">
               <div style={{ "font-weight": 600 }}>Something went wrong in {props.where}</div>
-              <div class="faint selectable">{err instanceof Error ? err.message : String(err)}</div>
+              <div class="faint selectable">{err() instanceof Error ? (err() as Error).message : String(err())}</div>
             </div>
             <button class="btn sm" onClick={reset}>
               Retry
@@ -30,6 +31,6 @@ export function Boundary(props: { where: string; children: JSX.Element; silent?:
       }}
     >
       {props.children}
-    </ErrorBoundary>
+    </Errored>
   );
 }

@@ -1,5 +1,4 @@
-import { createEffect, createMemo, createSignal, For, on, Show } from "solid-js";
-import { createStore, reconcile } from "solid-js/store";
+import { createEffect, createMemo, createSignal, createStore, For, reconcile, Show } from "solid-js";
 import { type AccessCheck, type AccessDecision, type AccessRules, backend, errorMessage } from "../lib/backend";
 import { answer, PERMISSION_ROWS, type PermissionRow, VERBS } from "../lib/permissions";
 import { catalogEntry } from "../registry/catalog";
@@ -32,31 +31,29 @@ export function PermissionsView() {
   const [reviews, setReviews] = createSignal<Map<string, AccessDecision>>(new Map());
   let generation = 0;
 
-  createEffect(
-    on([selectedClusters, ns], ([clusters, namespace]) => {
-      const gen = ++generation;
-      setRules(reconcile(Object.fromEntries(clusters.map((c) => [c, { state: "loading" } as ClusterRules]))));
-      setReviews(new Map());
-      for (const c of clusters) {
-        backend()
-          .accessRules(c, namespace)
-          .then(
-            (r) => gen === generation && setRules(c, { state: "ok", rules: r }),
-            (e) => gen === generation && setRules(c, { state: "error", error: errorMessage(e) }),
-          );
-        // Cluster-wide resources: the namespace's rules do not answer for them.
-        const checks: AccessCheck[] = PERMISSION_ROWS.filter((r) => r.cluster).flatMap((r) => r.verbs.map((verb) => ({ verb, group: r.group, resource: r.resource })));
-        void accessNow(c, checks, 20_000).then((decisions) => {
-          if (gen !== generation) return;
-          setReviews((prev) => {
-            const next = new Map(prev);
-            checks.forEach((ch, i) => next.set(`${c}|${ch.resource}|${ch.verb}`, decisions[i]));
-            return next;
-          });
+  createEffect(() => [selectedClusters(), ns()] as const, ([clusters, namespace]) => {
+    const gen = ++generation;
+    setRules(reconcile(Object.fromEntries(clusters.map((c) => [c, { state: "loading" } as ClusterRules]))));
+    setReviews(new Map());
+    for (const c of clusters) {
+      backend()
+        .accessRules(c, namespace)
+        .then(
+          (r) => gen === generation && setRules((draft) => { draft[c] = { state: "ok", rules: r }; }),
+          (e) => gen === generation && setRules((draft) => { draft[c] = { state: "error", error: errorMessage(e) }; }),
+        );
+      // Cluster-wide resources: the namespace's rules do not answer for them.
+      const checks: AccessCheck[] = PERMISSION_ROWS.filter((r) => r.cluster).flatMap((r) => r.verbs.map((verb) => ({ verb, group: r.group, resource: r.resource })));
+      void accessNow(c, checks, 20_000).then((decisions) => {
+        if (gen !== generation) return;
+        setReviews((prev) => {
+          const next = new Map(prev);
+          checks.forEach((ch, i) => next.set(`${c}|${ch.resource}|${ch.verb}`, decisions[i]));
+          return next;
         });
-      }
-    }),
-  );
+      });
+    }
+  });
 
   const stateOf = (c: string, row: PermissionRow, verb: string): State => {
     const cr = rules[c];
@@ -92,7 +89,7 @@ export function PermissionsView() {
             )}
           </For>
         </div>
-        <span class="progress-line" classList={{ on: loading() }} role="progressbar" aria-label="Reading the permissions" aria-hidden={!loading()} />
+        <span class={["progress-line", { on: loading() }]} role="progressbar" aria-label="Reading the permissions" aria-hidden={!loading() ? "true" : "false"} />
       </div>
       <div class="perm-clusters">
         <For each={selectedClusters()}>
@@ -129,7 +126,7 @@ export function PermissionsView() {
           <tbody>
             <For each={PERMISSION_ROWS}>
               {(row, i) => (
-                <tr classList={{ sub: !!row.subresource, sep: !!row.cluster && !PERMISSION_ROWS[i() - 1]?.cluster }}>
+                <tr class={{ sub: !!row.subresource, sep: !!row.cluster && !PERMISSION_ROWS[i() - 1]?.cluster }}>
                   <td class="perm-res">
                     <button class="perm-res-btn" title={`Open ${row.title}`} onClick={() => navigate(row.key)}>
                       <Show when={!row.subresource}>

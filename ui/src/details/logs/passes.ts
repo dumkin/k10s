@@ -1,4 +1,4 @@
-import { type Accessor, createEffect, createMemo, createSignal, on, onCleanup } from "solid-js";
+import { type Accessor, createEffect, createMemo, createSignal, onCleanup } from "solid-js";
 import type { Line, LogBuffer } from "../logBuffer";
 
 /**
@@ -27,11 +27,9 @@ export function createPasses(view: Accessor<Line[]>, buffer: () => LogBuffer, ev
   const soon = (ms: number) => {
     timer ??= setTimeout(run, ms);
   };
-  createEffect(
-    on(view, (v) => {
-      if (v === counted && buffer().revision(v) !== revision) soon(Math.max(0, last + every - performance.now()));
-    }),
-  );
+  createEffect(view, (v) => {
+    if (v === counted && buffer().revision(v) !== revision) soon(Math.max(0, last + every - performance.now()));
+  });
   onCleanup(() => {
     clearTimeout(timer);
     timer = undefined;

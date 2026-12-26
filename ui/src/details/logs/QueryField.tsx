@@ -1,4 +1,4 @@
-import { type Accessor, createMemo, createSignal, For, onMount, Show } from "solid-js";
+import { type Accessor, createMemo, createSignal, flush as flushUpdates, For, onSettled, Show } from "solid-js";
 import { Icon } from "../../components/Icon";
 import { Highlight } from "../../components/Popover";
 import { createRecentMenu } from "../../components/RecentMenu";
@@ -55,7 +55,7 @@ export function QueryField(props: {
   /** Puts `text` in the field (typed for the user: a suggestion taken, an entry picked), the caret at `caret`. */
   const put = (text: string, caret = text.length) => {
     use.changed();
-    props.setText(text);
+    flushUpdates(() => props.setText(text));
     input.value = text;
     input.setSelectionRange(caret, caret);
     sync();
@@ -81,7 +81,7 @@ export function QueryField(props: {
   const showsLines = () => (filterMode() ? c.shown().length > 0 : (c.matches()?.length ?? 0) > 0);
   /** Width of a character of the input (monospaced): the suggestions open under what they complete. */
   let charW = 7;
-  onMount(() => {
+  onSettled(() => {
     const g = document.createElement("canvas").getContext("2d");
     if (!g) return;
     g.font = getComputedStyle(input).font;
@@ -237,8 +237,7 @@ export function QueryField(props: {
   return (
     <div
       ref={root}
-      class="lq"
-      classList={{ invalid: !!props.query().error, focused: focused(), finding: !filterMode() }}
+      class={["lq", { invalid: !!props.query().error, focused: focused(), finding: !filterMode() }]}
       data-hint={keyOf("logs.find")}
       data-hint-ctx="details"
       title={sg() || recent.shown() ? undefined : props.query().terms.length || props.query().error ? describeQuery(props.query()) : HELP}
@@ -257,7 +256,7 @@ export function QueryField(props: {
           spellcheck={false}
           autocomplete="off"
           role="combobox"
-          aria-expanded={!!sg() || recent.shown()}
+          aria-expanded={!!sg() || recent.shown() ? "true" : "false"}
           aria-controls={recent.shown() ? recent.listId : undefined}
           aria-activedescendant={recent.activeId()}
           aria-autocomplete="list"
@@ -281,7 +280,7 @@ export function QueryField(props: {
             // The keyboard left the query: it was used, if it shows lines (a big log is filtered now to tell).
             // Not when the window did: the keyboard is still in the query there.
             if (!document.hasFocus()) return;
-            props.flush();
+            flushUpdates(props.flush);
             if (showsLines()) use.used(props.text());
           }}
         />
@@ -297,10 +296,9 @@ export function QueryField(props: {
               <For each={s().items}>
                 {(it, k) => (
                   <div
-                    class="opt"
                     role="option"
-                    aria-selected={k() === s().index}
-                    classList={{ hl: k() === s().index }}
+                    aria-selected={k() === s().index ? "true" : "false"}
+                    class={["opt", { hl: k() === s().index }]}
                     onMouseMove={(e) => (e.movementX || e.movementY) && k() !== s().index && moveTo(k())}
                     onClick={() => accept(k())}
                   >
@@ -321,7 +319,7 @@ export function QueryField(props: {
         </Show>
       </div>
       <Show when={finding() && position()}>
-        <span class="lq-count" classList={{ none: position()!.total === 0 }}>
+        <span class={["lq-count", { none: position()!.total === 0 }]}>
           {position()!.total === 0 ? "no matches" : position()!.at >= 0 ? `${count(position()!.at + 1)} of ${count(position()!.total)}` : `${count(position()!.total)} found`}
         </span>
         <button class="lq-opt" title={`Previous match (⇧Enter${keyed("logs.previous-match", (k) => `, ${k}`)})`} onClick={() => props.jump(-1)}>
@@ -331,15 +329,14 @@ export function QueryField(props: {
           <Icon name="chevron-down" size={11} />
         </button>
       </Show>
-      <button class="lq-opt" classList={{ on: matchCase() }} title="Match case (⌥C)" onClick={() => setMatchCase(!matchCase())}>
+      <button class={["lq-opt", { on: matchCase() }]} title="Match case (⌥C)" onClick={() => setMatchCase(!matchCase())}>
         Aa
       </button>
-      <button class="lq-opt" classList={{ on: regexMode() }} title="The whole query is one regular expression (⌥R); !… leaves its matches out" onClick={() => setRegexMode(!regexMode())}>
+      <button class={["lq-opt", { on: regexMode() }]} title="The whole query is one regular expression (⌥R); !… leaves its matches out" onClick={() => setRegexMode(!regexMode())}>
         .*
       </button>
       <button
-        class="lq-opt"
-        classList={{ on: filterMode() }}
+        class={["lq-opt", { on: filterMode() }]}
         title={
           filterMode()
             ? "Filtering: only matching lines are shown. Click to find instead — all lines stay, matches are highlighted (⌥F)"

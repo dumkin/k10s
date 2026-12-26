@@ -1,4 +1,4 @@
-import { createMemo, createSignal, For, onCleanup, onMount, Show } from "solid-js";
+import { createMemo, createSignal, For, onSettled, Show } from "solid-js";
 import type { ResourceInfo } from "../lib/backend";
 import { bindAll, comboLabel } from "../lib/hotkeys";
 import { type SplitterSpec, splitterDrag, splitterKeyDown } from "../lib/splitter";
@@ -65,9 +65,8 @@ export function Sidebar() {
     const i = shownKeys().indexOf(key);
     return i >= 0 && i < QUICK_KEYS ? `mod+${i + 1}` : undefined;
   };
-  onMount(() => {
-    onCleanup(
-      bindAll(
+  onSettled(() => {
+    return bindAll(
         [...Array(QUICK_KEYS).keys()].map((i) => ({
           combo: `mod+${i + 1}`,
           inInputs: true,
@@ -79,8 +78,7 @@ export function Sidebar() {
             navigate(key);
           },
         })),
-      ),
-    );
+      );
   });
 
   const Item = (p: { key: string; title: string; icon: Parameters<typeof Icon>[0]["name"]; hint?: string }) => {
@@ -99,12 +97,11 @@ export function Sidebar() {
     };
     return (
       <button
-        class="sb-item"
-        classList={{ active: resourceKey() === p.key, unavailable: anyDiscovery() && !r() && !p.hint && p.key !== PERMISSIONS }}
+        class={["sb-item", { active: resourceKey() === p.key, unavailable: anyDiscovery() && !r() && !p.hint && p.key !== PERMISSIONS }]}
         aria-current={resourceKey() === p.key ? "page" : undefined}
         // One stop for the whole list (the resource shown, or the first entry while that one is out of sight); ↑ ↓ move
         // along it.
-        tabIndex={tabStop() === p.key ? 0 : -1}
+        tabindex={tabStop() === p.key ? 0 : -1}
         // A click doesn't take the keyboard into the list (Chromium-based web views would), and gives it back from the
         // sidebar's filter: j / k are the table's again.
         onMouseDown={releaseKeyboard}
@@ -128,10 +125,9 @@ export function Sidebar() {
       <Show when={entries().length}>
         <div class="sb-section">
           <button
-            class="sb-head"
-            classList={{ collapsed: isCollapsed() }}
-            aria-expanded={!isCollapsed()}
-            tabIndex={-1}
+            class={["sb-head", { collapsed: isCollapsed() }]}
+            aria-expanded={!isCollapsed() ? "true" : "false"}
+            tabindex={-1}
             onMouseDown={releaseKeyboard}
             onClick={() => setCollapsed({ ...collapsed(), [p.section.id]: !collapsed()[p.section.id] })}
           >
@@ -222,10 +218,9 @@ export function Sidebar() {
       <Show when={custom().length}>
         <div class="sb-section">
           <button
-            class="sb-head"
-            classList={{ collapsed: !query() && !!collapsed().custom }}
-            aria-expanded={!!query() || !collapsed().custom}
-            tabIndex={-1}
+            class={["sb-head", { collapsed: !query() && !!collapsed().custom }]}
+            aria-expanded={!!query() || !collapsed().custom ? "true" : "false"}
+            tabindex={-1}
             onMouseDown={releaseKeyboard}
             onClick={() => setCollapsed({ ...collapsed(), custom: !collapsed().custom })}
           >
@@ -259,7 +254,7 @@ export function Sidebar() {
         aria-valuenow={sidebarWidth()}
         aria-valuemin={SIDEBAR_MIN}
         aria-valuemax={SIDEBAR_MAX}
-        tabIndex={0}
+        tabindex={0}
         onMouseDown={splitterDrag(EDGE)}
         onKeyDown={(e) => {
           e.stopPropagation();

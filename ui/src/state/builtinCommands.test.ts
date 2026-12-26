@@ -1,4 +1,4 @@
-import { createRoot } from "solid-js";
+import { createRoot, flush } from "solid-js";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { type ContextList, Tone } from "../lib/backend";
 import type { FeedState, UIRow } from "./view";
@@ -17,10 +17,10 @@ vi.mock("../lib/backend", async (importOriginal) => ({ ...(await importOriginal<
 const feeds = vi.hoisted(() => ({ setRows: (_rows: UIRow[]) => {}, setListing: (_key: string, _s: FeedState | undefined) => {} }));
 vi.mock("./view", async (importOriginal) => {
   const { createSignal } = await import("solid-js");
-  const { createStore } = await import("solid-js/store");
+  const { createStore } = await import("solid-js");
   const [rows, setRows] = createSignal<UIRow[]>([]);
   const [listing, setListing] = createStore<Record<string, FeedState>>({});
-  Object.assign(feeds, { setRows, setListing: (k: string, s: FeedState | undefined) => setListing(k, s!) });
+  Object.assign(feeds, { setRows, setListing: (k: string, s: FeedState | undefined) => setListing((draft) => { if (s) draft[k] = s; else delete draft[k]; }) });
   return {
     ...(await importOriginal<typeof import("./view")>()),
     createViewFeed: () => ({ version: () => 0, rowByKey: (k: string) => rows().find((r) => r.key === k), rows, columns: () => [], statuses: {}, resolved: {}, notices: {}, loading: () => false }),
@@ -66,7 +66,8 @@ describe("palette", () => {
     const pod: UIRow = { key: "z1/web-0", cl: "prod-eu-z1", u: "web-0", n: "web-0", ns: "payments", rv: "1", t: 0, s: Tone.Ok, c: [] };
     feeds.setRows([pod]);
     setSelectedKey(pod.key);
-    noteReadOnlyRefusal();
+    flush();
+    flush(noteReadOnlyRefusal);
     const del = command("act:delete");
     expect([del.title, del.hint, del.section]).toEqual(["Delete…", "read-only mode", "Selection · web-0"]);
     await run(del);
@@ -94,6 +95,7 @@ describe("palette", () => {
   it("says on which clusters reconnecting or refreshing discovery failed, and why", async () => {
     setContexts([ctx("prod-eu-z1"), ctx("prod-eu-z2"), ctx("prod-eu-z3")]);
     setSelectedClustersRaw(["prod-eu-z1", "prod-eu-z2", "prod-eu-z3"]);
+    flush();
     const down = { kind: "connect", message: "no answer within 60s (is the cluster reachable? VPN?)", code: null };
     const connect = engine.connect.getMockImplementation()!;
     engine.connect.mockImplementation(async (context: string) => (context === "prod-eu-z1" ? connect(context) : Promise.reject(down)));
@@ -117,11 +119,13 @@ describe("palette", () => {
   it("completes :ns with the kubeconfig's and remembered namespaces where namespaces can't be listed", async () => {
     rememberNamespaces(["ledger"]);
     rememberNamespaces(["payroll"]);
+    flush();
     const ns = (query: string) => collectCommands(query).filter((c) => c.id.startsWith("colon:ns:"));
     // Listing works: what is typed, as typed (the listed names are searched without `:`).
     expect(ns(":ns pay").map((c) => c.title)).toEqual(["Namespace pay"]);
 
     feeds.setListing("prod-eu-z1|", { state: "error", code: 403, reason: "Forbidden", terminal: true, message: 'namespaces is forbidden: User "jane" cannot list resource "namespaces"', c: "prod-eu-z1", ns: null });
+    flush();
     expect(ns(":ns pay").map((c) => [c.title, c.hint])).toEqual([
       ["Namespace pay", undefined],
       ["Namespace payments", "from kubeconfig"],
@@ -144,6 +148,7 @@ describe("palette", () => {
         "kubernetes-admin@cluster-2",
       ].map((n) => ctx(n)),
     );
+    flush();
     const sets = collectCommands("").filter((c) => c.section === "Cluster sets");
     expect(sets.map((c) => [c.title, c.hint])).toEqual([["prod-eu · all zones", "z1 z2 z3"]]);
   });

@@ -14,9 +14,10 @@ export const [uiZoom, setUiZoom] = setting<number>("zoom", 1, (v): v is number =
 
 /** One zoom step in (`1`) or out (`-1`) from the current one. */
 export function zoomBy(step: 1 | -1) {
-  const at = ZOOM_STEPS.indexOf(uiZoom() as (typeof ZOOM_STEPS)[number]);
-  const next = ZOOM_STEPS[Math.max(0, Math.min(ZOOM_STEPS.length - 1, (at < 0 ? ZOOM_STEPS.indexOf(1) : at) + step))];
-  if (next !== uiZoom()) setUiZoom(next);
+  setUiZoom((zoom) => {
+    const at = ZOOM_STEPS.indexOf(zoom as (typeof ZOOM_STEPS)[number]);
+    return ZOOM_STEPS[Math.max(0, Math.min(ZOOM_STEPS.length - 1, (at < 0 ? ZOOM_STEPS.indexOf(1) : at) + step))];
+  });
 }
 /** How narrow and how wide the sidebar may be dragged. */
 export const SIDEBAR_MIN = 180;

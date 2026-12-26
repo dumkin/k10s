@@ -1,4 +1,5 @@
-import { render } from "solid-js/web";
+import { flush } from "solid-js";
+import { render } from "@solidjs/web";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import { comboLabel } from "../lib/hotkeys";
 import { settingsEdited, useFiles } from "../lib/persist";
@@ -22,9 +23,9 @@ describe("Kbd", () => {
     const root = document.body.appendChild(document.createElement("div"));
     dispose = render(() => <Kbd id="logs.wrap" />, root);
     expect(root.innerHTML).toBe('<span class="kbd">W</span>');
-    edit({ logs: { wrap: "alt+w" } });
+    flush(() => edit({ logs: { wrap: "alt+w" } }));
     expect(root.textContent).toBe(comboLabel("alt+w"));
-    edit({ logs: { wrap: null } });
+    flush(() => edit({ logs: { wrap: null } }));
     expect(root.innerHTML).toBe("");
   });
 });

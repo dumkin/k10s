@@ -1,4 +1,4 @@
-import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show } from "solid-js";
+import { createEffect, createMemo, createSignal, For, onSettled, Show } from "solid-js";
 import { Tone } from "../lib/backend";
 import { findIssues, isEventIssue, type Instance, type Issue, type Severity, SEVERITIES, type SourceRows, spreadNote, type When } from "../lib/attention";
 import { zoneOf } from "../lib/clusters";
@@ -162,8 +162,10 @@ export function AttentionView() {
     for (const i of issues()) if (!isEventIssue(i)) out[i.severity]++;
     return out;
   });
-  createMemo(() => setAttentionCount(counts().critical + counts().warning));
-  onCleanup(() => setAttentionCount(null));
+  createEffect(() => counts().critical + counts().warning, (n) => {
+    setAttentionCount(n);
+    return () => { setAttentionCount(null); };
+  });
   /** What shows, in order: problems (of the severity picked), then events — what j/k step through. */
   const shown = createMemo(() => [...problems().filter((i) => !onlySeverity() || i.severity === onlySeverity()), ...(onlySeverity() ? [] : shownEvents())]);
 
@@ -223,16 +225,15 @@ export function AttentionView() {
   const current = () => shown().find((i) => i.key === selected());
   // Back from an object: where the list was, once it is there again.
   let restored = false;
-  createEffect(() => {
-    if (restored || !shown().length) return;
+  createEffect(() => shown().length, (length) => {
+    if (restored || !length) return;
     restored = true;
     requestAnimationFrame(() => body && (body.scrollTop = attentionScroll.top));
   });
-  onMount(() => {
+  onSettled(() => {
     // Not while the sidebar's list has the keyboard: its keys move along it.
     const free = () => !modalOpen() && !focusInSidebar();
-    onCleanup(
-      bindAll(
+    return bindAll(
         (
           [
           { id: "attention.down", run: () => move(1) },
@@ -278,8 +279,7 @@ export function AttentionView() {
           },
           ] as Binding[]
         ).map((b) => ({ ...b, when: () => free() && (b.inInputs || !onControlFocus()) })),
-      ),
-    );
+      );
   });
   const onControlFocus = () => !!document.activeElement?.closest("input, textarea, select");
 
@@ -302,8 +302,7 @@ export function AttentionView() {
           <For each={SEVERITIES}>
             {(s) => (
               <button
-                class={`att-count ${s}`}
-                classList={{ on: onlySeverity() === s, zero: counts()[s] === 0 }}
+                class={[`att-count ${s}`, { on: onlySeverity() === s, zero: counts()[s] === 0 }]}
                 title={onlySeverity() === s ? "Show every severity" : `Show ${SEVERITY_TITLE[s].toLowerCase()} only`}
                 onClick={() => setOnlySeverity(onlySeverity() === s ? null : s)}
               >
@@ -323,7 +322,7 @@ export function AttentionView() {
             </button>
           </Show>
         </div>
-        <span class="progress-line" classList={{ on: loading() }} role="progressbar" aria-label="Checking the clusters" aria-hidden={!loading()} />
+        <span class={["progress-line", { on: loading() }]} role="progressbar" aria-label="Checking the clusters" aria-hidden={!loading() ? "true" : "false"} />
       </div>
 
       <Show when={selectedClusters().length > 1}>
@@ -335,8 +334,7 @@ export function AttentionView() {
               const healthy = () => !trouble() && n().critical === 0 && n().warning === 0;
               return (
                 <button
-                  class="att-tile"
-                  classList={{ on: onlyCluster() === c, critical: n().critical > 0, warning: !n().critical && n().warning > 0, healthy: healthy() }}
+                  class={["att-tile", { on: onlyCluster() === c, critical: n().critical > 0, warning: !n().critical && n().warning > 0, healthy: healthy() }]}
                   title={`${c}${trouble() ? ` — ${trouble()}` : ""}\n${onlyCluster() === c ? "Click to show every cluster" : "Click to show only this cluster"}`}
                   onClick={() => setOnlyCluster(onlyCluster() === c ? null : c)}
                 >
@@ -462,10 +460,9 @@ function IssueRow(props: { issue: Issue; note: string; selected: boolean; expand
     return word ? `${i().count} ${word}${i().count === 1 ? "" : "s"}` : "";
   };
   return (
-    <div class="att-issue-wrap" classList={{ open: props.expanded }}>
+    <div class={["att-issue-wrap", { open: props.expanded }]}>
       <div
-        class={`att-issue ${i().severity}`}
-        classList={{ sel: props.selected }}
+        class={[`att-issue ${i().severity}`, { sel: props.selected }]}
         data-issue={i().key}
         onClick={() => {
           props.onSelect();
@@ -489,7 +486,7 @@ function IssueRow(props: { issue: Issue; note: string; selected: boolean; expand
         </span>
         <span class="att-where">
           <Show when={props.note}>
-            <span class="att-note" classList={{ only: props.note.startsWith("only") }} title="Where it is, against the zones of each family picked: one zone alone points at that DC, all of them at the app or its release">
+            <span class={["att-note", { only: props.note.startsWith("only") }]} title="Where it is, against the zones of each family picked: one zone alone points at that DC, all of them at the app or its release">
               {props.note}
             </span>
           </Show>

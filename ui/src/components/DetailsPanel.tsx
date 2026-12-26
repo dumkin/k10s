@@ -1,5 +1,5 @@
-import { type Accessor, createEffect, createMemo, createSignal, For, Index, on, onCleanup, onMount, Show, untrack } from "solid-js";
-import { Dynamic } from "solid-js/web";
+import { type Accessor, createEffect, createMemo, createSignal, For, onSettled, Show, untrack } from "solid-js";
+import { Dynamic } from "@solidjs/web";
 import { age } from "../lib/format";
 import { type Binding, bindAll, keyed, keyLabel, withKeys } from "../lib/hotkeys";
 import { keyOf } from "../lib/keymap";
@@ -41,8 +41,7 @@ export function DetailsPanel() {
   // Keep showing an object after it was deleted (marked as such) instead of yanking the panel away — and the
   // generation of the view it was last seen in: other namespaces or clusters list everything anew.
   const [last, setLast] = createSignal<{ row: UIRow; generation: number }>();
-  createEffect(() => {
-    const r = live();
+  createEffect(live, (r) => {
     if (r) setLast({ row: r, generation: untrack(mainView.generation) });
   });
   const row = createMemo(() => {
@@ -75,53 +74,43 @@ export function DetailsPanel() {
   // selection moves on (j / k held down), they keep showing the object they were mounted for — stepped back a little —
   // instead of going blank on every row: nothing is opened for the rows passed, and the panel does not blink.
   const objectKey = createMemo(() => row()?.key);
-  const [contentKey, setContentKey] = createSignal(untrack(objectKey));
-  createEffect(
-    on(objectKey, (key) => {
-      if (key === undefined || untrack(contentKey) === undefined || key === untrack(contentKey)) return setContentKey(key);
-      const t = setTimeout(() => setContentKey(key), SETTLE_MS);
-      onCleanup(() => clearTimeout(t));
-    }),
-  );
+  const target = () => ({ resource: resourceKey(), key: objectKey() });
+  const [content, setContent] = createSignal(untrack(target));
+  createEffect(target, (next) => {
+    const prev = untrack(content);
+    if (next.resource === prev.resource && next.key === prev.key) return;
+    if (next.resource !== prev.resource || next.key === undefined || prev.key === undefined) { setContent(next); return; }
+    const t = setTimeout(() => setContent(next), SETTLE_MS);
+    return () => clearTimeout(t);
+  });
   /**
    * The tabs' layers: the one shown, and — once the selection rests on another object — the next one, mounted out of
    * sight until it has something to show (see `deferReady`), then swapped in at once: the panel goes from one object
    * to the next without a blank frame between them, also when the next one takes a moment to load.
    */
   const [layers, setLayers] = createSignal<Layer[]>([]);
-  createEffect(
-    on(contentKey, (key) => {
-      if (key === undefined) return setLayers([]);
-      const now = untrack(layers);
-      if (now.at(-1)?.key === key) return;
-      // At most the one shown stays (a next one still loading is dropped for this one).
-      const keep = now.filter((l) => l.ready()).slice(-1);
-      if (keep[0]?.key === key) return setLayers(keep);
-      const [ready, setReady] = createSignal(keep.length === 0);
-      setLayers([...keep, { key, ready, setReady }]);
-    }),
-  );
+  createEffect(() => ({ next: content(), visible: layers().filter((l) => l.ready()).at(-1) }), ({ next, visible }, prev) => {
+    if (next === prev?.next) return;
+    const { key, resource } = next;
+    if (key === undefined) { setLayers([]); return; }
+    // History can restore the same key in a different resource. Switch
+    // atomically, without relying on an intermediate write of undefined.
+    // At most the one shown stays (a next one still loading is dropped for this one).
+    const keep = prev?.next.resource === resource && visible ? [visible] : [];
+    if (keep[0]?.key === key) { setLayers(keep); return; }
+    // A deferred tab releases its wait in onCleanup when another tab replaces
+    // it. This flag is local to that layer and explicitly writable on disposal.
+    const [ready, setReady] = createSignal(keep.length === 0, { ownedWrite: true });
+    setLayers([...keep, { key, ready, setReady }]);
+  });
   // The next one is ready: the one it replaces goes — and the next object starts at the top (a tab that scrolls with
   // the panel's body would keep the previous one's place).
   let body: HTMLDivElement | undefined;
-  createEffect(() => {
-    const ls = layers();
-    if (ls.length < 2 || !ls[ls.length - 1].ready()) return;
+  createEffect(() => ({ ls: layers(), ready: layers().at(-1)?.ready() }), ({ ls, ready }) => {
+    if (ls.length < 2 || !ready) return;
     setLayers([ls[ls.length - 1]]);
     if (body) body.scrollTop = 0;
   });
-  // Another kind of object (history went back to another view): what the tabs showed has nothing to do with it.
-  createEffect(
-    on(
-      resourceKey,
-      () => {
-        setLayers([]);
-        setContentKey(undefined);
-        setContentKey(untrack(objectKey));
-      },
-      { defer: true },
-    ),
-  );
   /** What the tabs show belongs to another object than the one selected (the selection moved on, or it loads). */
   const stale = () => layers().some((l) => l.ready() && l.key !== objectKey());
 
@@ -130,7 +119,7 @@ export function DetailsPanel() {
   /** What the details scroll: the log, YAML or list of a tab that scrolls itself (the one shown), else the panel's body. */
   const scroller = () =>
     panel?.querySelector<HTMLElement>(".d-body > .d-layer:not(.pending) .code, .d-body > .d-layer:not(.pending) .scroller") ?? panel?.querySelector<HTMLElement>(".d-body") ?? null;
-  onMount(() => {
+  onSettled(() => {
     // Like less (and k9s's logs): while the details have the keyboard (full view, or focus in them), keys scroll them.
     const scroll =
       (to: (el: HTMLElement) => number) =>
@@ -159,19 +148,13 @@ export function DetailsPanel() {
       { id: "details.bottom", run: bottom },
       { combo: "end", run: bottom },
     ];
-    onCleanup(bindAll(keys.map((b) => ({ ...b, when: detailsHaveKeyboard }))));
+    return bindAll(keys.map((b) => ({ ...b, when: detailsHaveKeyboard })));
   });
   // Leaving full view hands the keyboard back to the table (focus left inside would keep it here).
-  createEffect(
-    on(
-      detailsFull,
-      (full) => {
-        const active = document.activeElement as HTMLElement | null;
-        if (!full && active && panel?.contains(active)) active.blur();
-      },
-      { defer: true },
-    ),
-  );
+  createEffect(detailsFull, (full) => {
+    const active = document.activeElement as HTMLElement | null;
+    if (!full && active && panel?.contains(active)) active.blur();
+  }, { defer: true });
 
   const edge: SplitterSpec = { value: detailsWidth, set: setDetailsWidth, min: () => MIN_WIDTH, max: maxWidth, grow: "ArrowLeft", shrink: "ArrowRight" };
   const resizeKeys = splitterKeyDown(edge);
@@ -196,12 +179,11 @@ export function DetailsPanel() {
       {(r) => (
         <aside
           ref={panel}
-          class="details"
           aria-label={`${kind()} ${r().n}`}
           // Tabs give up their keys, icons and titles as the panel narrows (CSS container queries; tooltips keep them).
           // A full view stays above the room the dock takes (`--dock-space`, on the panel alone: on the window, each frame
           // of a drag of the dock's edge would restyle every element).
-          classList={{ full: detailsFull() }}
+          class={["details", { full: detailsFull() }]}
           style={detailsFull() ? { "--dock-space": `${dockSpace()}px` } : { width: `${detailsWidth()}px` }}
         >
           <Show when={!detailsFull()}>
@@ -213,7 +195,7 @@ export function DetailsPanel() {
               aria-valuenow={detailsWidth()}
               aria-valuemin={MIN_WIDTH}
               aria-valuemax={maxWidth()}
-              tabIndex={0}
+              tabindex={0}
               data-own-arrows
               onMouseDown={splitterDrag(edge)}
               onKeyDown={resizeKeys}
@@ -248,11 +230,10 @@ export function DetailsPanel() {
                 </div>
               </div>
               <button
-                class="btn ghost icon"
-                classList={{ on: detailsFull() }}
+                class={["btn ghost icon", { on: detailsFull() }]}
                 title={detailsFull() ? `Back to the table (${keyed("details.full", (k) => `${k} or `)}Esc)` : withKeys("Full view — more room for logs and YAML", "details.full")}
                 aria-label={detailsFull() ? "Back to the table" : "Full view"}
-                aria-pressed={detailsFull()}
+                aria-pressed={detailsFull() ? "true" : "false"}
                 data-hint={keyOf("details.full")}
                 data-hint-at="below"
                 onClick={() => setDetailsFull(!detailsFull())}
@@ -271,13 +252,12 @@ export function DetailsPanel() {
                 {(t) => (
                   <button
                     id={`d-tab-${t.id}`}
-                    class="tab"
                     role="tab"
-                    aria-selected={active()?.id === t.id}
+                    aria-selected={(active()?.id === t.id) ? "true" : "false"}
                     aria-controls="d-panel"
                     // One stop for the strip (the open tab); ← → move along it.
-                    tabIndex={active()?.id === t.id ? 0 : -1}
-                    classList={{ active: active()?.id === t.id }}
+                    tabindex={active()?.id === t.id ? 0 : -1}
+                    class={["tab", { active: active()?.id === t.id }]}
                     onClick={() => setDetailsTab(t.id)}
                     title={withKeys(t.title, tabKeyId(t))}
                   >
@@ -295,7 +275,7 @@ export function DetailsPanel() {
               </For>
             </div>
           </div>
-          <div ref={body} id="d-panel" class="d-body" classList={{ flush: !!active()?.flush, stale: stale() }} role="tabpanel" aria-labelledby={active() ? `d-tab-${active()!.id}` : undefined} aria-busy={stale()}>
+          <div ref={body} id="d-panel" class={["d-body", { flush: !!active()?.flush, stale: stale() }]} role="tabpanel" aria-labelledby={active() ? `d-tab-${active()!.id}` : undefined} aria-busy={stale() ? "true" : "false"}>
             <For each={layers()}>{(layer) => <ContentLayer layer={layer} objectKey={objectKey} shown={shown} active={active} />}</For>
           </div>
         </aside>
@@ -337,17 +317,20 @@ function ContentLayer(p: { layer: Layer; objectKey: Accessor<string | undefined>
       if (--pending === 0) p.layer.setReady(true);
     };
   };
-  onMount(() => {
-    if (pending === 0) return p.layer.setReady(true);
+  onSettled(() => {
+    if (pending === 0) {
+      p.layer.setReady(true);
+      return;
+    }
     const t = setTimeout(() => p.layer.setReady(true), READY_WAIT_MS);
-    onCleanup(() => clearTimeout(t));
+    return () => clearTimeout(t);
   });
   // The tab: the one picked — except in a layer left behind (another object selected), which keeps the tab it shows:
   // picking another one meanwhile must not open it for an object the user has moved away from.
   const tab = createMemo<DetailTab | undefined>((prev) => (prev === undefined || p.layer.key === p.objectKey() ? p.active() : prev));
   return (
-    <div class="d-layer" classList={{ pending: !p.layer.ready(), stale: p.layer.key !== p.objectKey() }} aria-hidden={p.layer.ready() ? undefined : "true"}>
-      <DetailReadyContext.Provider value={defer}>
+    <div class={["d-layer", { pending: !p.layer.ready(), stale: p.layer.key !== p.objectKey() }]} aria-hidden={p.layer.ready() ? undefined : "true"}>
+      <DetailReadyContext value={defer}>
         <Show when={tab()} keyed>
           {(tab) => (
             <Boundary where={`the ${tab.title} tab`}>
@@ -355,7 +338,7 @@ function ContentLayer(p: { layer: Layer; objectKey: Accessor<string | undefined>
             </Boundary>
           )}
         </Show>
-      </DetailReadyContext.Provider>
+      </DetailReadyContext>
     </div>
   );
 }
@@ -389,32 +372,31 @@ function ActionsBar(props: { actions: ResourceAction[]; ctx: ActionContext }) {
     while (n < ends.length && ends[n] + GAP + MORE_W <= room) n++;
     setFit(n);
   };
-  onMount(() => {
+  onSettled(() => {
     if (typeof ResizeObserver === "undefined") return;
     const ro = new ResizeObserver(measure);
     ro.observe(bar);
-    onCleanup(() => ro.disconnect());
+    return () => ro.disconnect();
   });
   // Labels change ("Delete 3…", a lock in read-only mode): measured again.
-  createEffect(on(() => props.actions.map((a) => actionLabel(a, props.ctx) + (a.disabled ? "!" : "")).join("|"), measure));
+  createEffect(() => props.actions.map((a) => actionLabel(a, props.ctx) + (a.disabled ? "!" : "")).join("|"), () => { measure(); });
   const hidden = createMemo(() => (fit() >= props.actions.length ? [] : props.actions.slice(fit())));
   // Everything fits again (a wider window): the menu is gone, and must not come back by itself the next time.
-  createEffect(() => hidden().length || setMenuOpen(false));
+  createEffect(() => hidden().length, (count) => { count || setMenuOpen(false); });
   return (
     <div class="d-actions" ref={bar} role="toolbar" aria-label="Actions">
       {/* By position: the actions are made anew as the cluster answers access checks; a focused button stays. */}
-      <Index each={props.actions}>
+      <For keyed={false} each={props.actions}>
         {(a, i) => (
           <button
-            class="btn sm ghost"
             data-i={i}
             // Off in read-only mode (an amber lock) or without the permission (a grey one): greyed out, its
             // tooltip says why. Not `disabled`: WebKit shows no tooltip on a disabled control — and a click does
             // nothing either way.
-            classList={{ locked: !!a().disabled, rbac: a().lock === "rbac", "danger-act": !!a().danger, overflowed: i >= fit() }}
+            class={["btn sm ghost", { locked: !!a().disabled, rbac: a().lock === "rbac", "danger-act": !!a().danger, overflowed: i >= fit() }]}
             aria-disabled={a().disabled ? "true" : undefined}
             aria-hidden={i >= fit() ? "true" : undefined}
-            tabIndex={i >= fit() ? -1 : undefined}
+            tabindex={i >= fit() ? -1 : undefined}
             style={a().danger ? { color: "var(--err)" } : undefined}
             // With rows marked, the shortcut acts on the marks, not on this object: don't hint it then.
             title={a().disabled ? a().disabledReason : marked().size ? actionTitle(a(), props.ctx) : withKeys(actionTitle(a(), props.ctx), actionKeyId(a()))}
@@ -428,18 +410,17 @@ function ActionsBar(props: { actions: ResourceAction[]; ctx: ActionContext }) {
             {actionLabel(a(), props.ctx)}
           </button>
         )}
-      </Index>
+      </For>
       <Show when={hidden().length}>
         <button
           ref={moreBtn}
-          class="btn sm ghost icon"
-          classList={{ on: menuOpen() }}
+          class={["btn sm ghost icon", { on: menuOpen() }]}
           title={`More: ${hidden()
             .map((a) => actionLabel(a, props.ctx))
             .join(", ")}`}
           aria-label="More actions"
           aria-haspopup="menu"
-          aria-expanded={menuOpen()}
+          aria-expanded={menuOpen() ? "true" : "false"}
           onClick={() => setMenuOpen(!menuOpen())}
         >
           <Icon name="more" size={14} />

@@ -1,4 +1,4 @@
-import { createRoot } from "solid-js";
+import { createRoot, flush } from "solid-js";
 import { describe, expect, it, vi } from "vitest";
 import { Tone, type ViewBatch, type ViewMessage } from "../lib/backend";
 
@@ -17,7 +17,10 @@ vi.mock("../lib/backend", async (importOriginal) => ({
 import { createNamesFeed, createViewFeed } from "./view";
 
 const settle = () => new Promise((r) => setTimeout(r, 20));
-const send = (...m: ViewMessage[]) => subscribers[subscribers.length - 1]({ t: "batch", m });
+const send = (...m: ViewMessage[]) => {
+  flush();
+  subscribers[subscribers.length - 1]({ t: "batch", m });
+};
 const keys = (statuses: Record<string, unknown>) =>
   Object.entries(statuses)
     .filter(([, v]) => v)

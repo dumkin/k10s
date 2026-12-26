@@ -1,6 +1,6 @@
 import "./styles/tokens.css";
 import "./styles/app.css";
-import { render } from "solid-js/web";
+import { render } from "@solidjs/web";
 import { type Backend, errorMessage, initBackend } from "./lib/backend";
 import { showBootFailure } from "./lib/bootFailure";
 import { useFiles } from "./lib/persist";

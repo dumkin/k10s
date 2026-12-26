@@ -1,3 +1,4 @@
+import { flush } from "solid-js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { closeDetails, openDetails, setDetailsFull } from "../state/nav";
 import { collectHints } from "./KeyHints";
@@ -56,9 +57,10 @@ describe("collectHints", () => {
     // The details fill the window: their keys, not the table's.
     openDetails("z1/pod-1");
     setDetailsFull(true);
+    flush();
     expect(labels()).toEqual(["W", expect.stringMatching(/K$/)]);
     // Side by side again, with focus in the panel: the same.
-    setDetailsFull(false);
+    flush(() => setDetailsFull(false));
     const panel = document.createElement("aside");
     panel.className = "details";
     const field = document.createElement("button");

@@ -1,5 +1,5 @@
-import { createEffect, createRoot, createSignal } from "solid-js";
-import { render } from "solid-js/web";
+import { createEffect, createRoot, createSignal, flush } from "solid-js";
+import { render } from "@solidjs/web";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 const engine = vi.hoisted(() => ({ getObject: vi.fn() }));
@@ -64,7 +64,7 @@ describe("useObject", () => {
     const first = obj.value()!;
     let runs = 0;
     const stop = createRoot((stop) => {
-      createEffect(() => (obj.value(), runs++));
+      createEffect(obj.value, () => { runs++; });
       return stop;
     });
 
@@ -89,13 +89,14 @@ describe("useObject", () => {
     const answers: ((v: unknown) => void)[] = [];
     engine.getObject.mockImplementation(() => new Promise((resolve) => answers.push(resolve)));
     const { obj, setRv, dispose } = mount();
+    flush();
     answers[0](copy(pod("1")));
     await settle();
     const shown = obj.value()!;
 
     // Versions 2 and 3 read; 3 answers first, then 2 (another image, rolled back since): dropped, as it is late.
-    setRv("2");
-    setRv("3");
+    flush(() => setRv("2"));
+    flush(() => setRv("3"));
     answers[2](copy(pod("3")));
     await settle();
     answers[1](copy(pod("2", "web:2")));
@@ -103,7 +104,7 @@ describe("useObject", () => {
     expect(obj.value()!.metadata.resourceVersion).toBe("3");
 
     // The next read is kept against what shows: its spec, as before, is the one shown.
-    setRv("4");
+    flush(() => setRv("4"));
     answers[3](copy(pod("4")));
     await settle();
     expect(obj.value()!.metadata.resourceVersion).toBe("4");

@@ -1,4 +1,4 @@
-import { batch, createSignal } from "solid-js";
+import { createSignal } from "solid-js";
 import { ATTENTION } from "../lib/attention";
 import { PERMISSIONS } from "../lib/permissions";
 import type { ObjectRef, ResourceInfo } from "../lib/backend";
@@ -42,8 +42,8 @@ export function setFilter(text: string) {
 }
 
 /** The filter was used (↵, the keyboard left the field, it was picked): it is remembered. */
-export function rememberFilter() {
-  filterUse.used(filter());
+export function rememberFilter(text = filter()) {
+  filterUse.used(text);
 }
 
 /**
@@ -82,17 +82,15 @@ export function resourceTitle(key: string): string {
 
 /** Switches the table to another resource with a clean slate (no filter, selection, marks or details). */
 function switchResource(key: string) {
-  batch(() => {
-    // First: what the table shows is still the filter's.
-    replaceFilter("");
-    setResourceKeyRaw(key);
-    setSelectedKey(null);
-    setMarked(new Set<string>());
-    setDetailsOpen(false);
-    setDetailsFull(false);
-    // A reveal still waiting for its object belongs to the view being left.
-    setPendingReveal(null);
-  });
+  // First: what the table shows is still the filter's.
+  replaceFilter("");
+  setResourceKeyRaw(key);
+  setSelectedKey(null);
+  setMarked(new Set<string>());
+  setDetailsOpen(false);
+  setDetailsFull(false);
+  // A reveal still waiting for its object belongs to the view being left.
+  setPendingReveal(null);
   setRecentResources((prev) => [key, ...prev.filter((k) => k !== key)].slice(0, 10));
 }
 
@@ -227,18 +225,14 @@ export function toggleNamespace(ns: string) {
 }
 
 export function openDetails(key: string, tab?: string) {
-  batch(() => {
-    setSelectedKey(key);
-    setDetailsOpen(true);
-    if (tab) setDetailsTab(tab);
-  });
+  setSelectedKey(key);
+  setDetailsOpen(true);
+  if (tab) setDetailsTab(tab);
 }
 
 export function closeDetails() {
-  batch(() => {
-    setDetailsOpen(false);
-    setDetailsFull(false);
-  });
+  setDetailsOpen(false);
+  setDetailsFull(false);
 }
 
 /**
@@ -252,10 +246,8 @@ export function toggleDetailsFull(): boolean {
   }
   const key = selectedKey();
   if (!key) return false;
-  batch(() => {
-    openDetails(key);
-    setDetailsFull(true);
-  });
+  openDetails(key);
+  setDetailsFull(true);
   return true;
 }
 
@@ -309,10 +301,8 @@ export function markTo(rows: readonly UIRow[], to: number, indexOf: (key: string
   const next = new Set(base);
   for (let i = Math.min(from, to); i <= Math.max(from, to); i++) next.add(rows[i].key);
   span = { anchor: rows[from].key, base, marks: next, cursor: target.key };
-  batch(() => {
-    setMarked(next);
-    setSelectedKey(target.key);
-  });
+  setMarked(next);
+  setSelectedKey(target.key);
 }
 
 /** How long a reveal waits for its object (it may never show up: deleted, or not listable under RBAC). */
@@ -327,11 +317,9 @@ export function reveal(target: { cluster: string; resource: string; namespace?: 
   pushHistory();
   const ns = discoveredResources().get(target.resource)?.namespaced === false ? null : target.namespace;
   const want = { cluster: target.cluster, namespace: ns, name: target.name, tab: target.tab };
-  batch(() => {
-    if (target.resource !== resourceKey()) switchResource(target.resource);
-    if (ns && namespaces().length && !namespaces().includes(ns)) setNamespaces([...namespaces(), ns]);
-    setPendingReveal(want);
-  });
+  if (target.resource !== resourceKey()) switchResource(target.resource);
+  if (ns && namespaces().length && !namespaces().includes(ns)) setNamespaces([...namespaces(), ns]);
+  setPendingReveal(want);
   setTimeout(() => pendingReveal() === want && setPendingReveal(null), REVEAL_TIMEOUT_MS);
 }
 
@@ -388,24 +376,20 @@ const pushBounded = (stack: NavState[], s: NavState) => (stack.length && sameSta
 /** Remembers the current view before a navigation; a new navigation forgets what was "forward". */
 function pushHistory() {
   const cur = snapshot();
-  batch(() => {
-    setBackStack((s) => pushBounded(s, cur));
-    setForwardStack([]);
-  });
+  setBackStack((s) => pushBounded(s, cur));
+  setForwardStack([]);
 }
 
 function restore(s: NavState) {
-  batch(() => {
-    replaceFilter(s.filter, true);
-    setResourceKeyRaw(s.resource);
-    if (!sameList(s.namespaces, namespaces())) setNamespacesRaw(s.namespaces);
-    setMarked(new Set<string>());
-    setPendingReveal(null);
-    setSelectedKey(s.selected);
-    setDetailsTab(s.tab);
-    setDetailsOpen(s.details);
-    if (!s.details) setDetailsFull(false);
-  });
+  replaceFilter(s.filter, true);
+  setResourceKeyRaw(s.resource);
+  if (!sameList(s.namespaces, namespaces())) setNamespacesRaw(s.namespaces);
+  setMarked(new Set<string>());
+  setPendingReveal(null);
+  setSelectedKey(s.selected);
+  setDetailsTab(s.tab);
+  setDetailsOpen(s.details);
+  if (!s.details) setDetailsFull(false);
 }
 
 /** Steps through the history: `from` loses its top entry, `to` gains the current view. */
@@ -415,13 +399,11 @@ function step(from: () => NavState[], setFrom: (s: NavState[]) => void, setTo: (
   // Entries identical to the current view (e.g. a reveal of the object already shown) are no step.
   while (stack.length && sameState(stack[stack.length - 1], cur)) stack.pop();
   const target = stack.pop();
-  batch(() => {
-    setFrom(stack);
-    if (target) {
-      setTo((s) => pushBounded(s, cur));
-      restore(target);
-    }
-  });
+  setFrom(stack);
+  if (target) {
+    setTo((s) => pushBounded(s, cur));
+    restore(target);
+  }
   return !!target;
 }
 
@@ -431,10 +413,8 @@ export const goForward = () => step(forwardStack, setForwardStack, setBackStack)
 
 /** Forgets the history (tests). */
 export function clearHistory() {
-  batch(() => {
-    setBackStack([]);
-    setForwardStack([]);
-  });
+  setBackStack([]);
+  setForwardStack([]);
 }
 
 export function objectRef(row: UIRow, resource = resourceKey()): ObjectRef {

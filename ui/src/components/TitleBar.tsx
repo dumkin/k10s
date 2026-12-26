@@ -1,4 +1,4 @@
-import { batch, createEffect, For, on, Show } from "solid-js";
+import { createEffect, flush, For, Show } from "solid-js";
 import mark from "../assets/brand/k10s-crab.svg";
 import lockupOnLight from "../assets/brand/k10s-lockup.svg";
 import lockupOnDark from "../assets/brand/k10s-lockup-light.svg";
@@ -15,7 +15,7 @@ import { NamespacePicker } from "./NamespacePicker";
 
 /** Always mounts a fresh picker — even if a previous one was torn down abnormally. */
 function openPicker(which: "clusters" | "namespaces") {
-  batch(() => setPickerOpen(null));
+  if (pickerOpen() === which) flush(() => setPickerOpen(null));
   setPickerOpen(which);
 }
 
@@ -26,8 +26,8 @@ export function TitleBar() {
   const extra = () => Math.max(0, selectedClusters().length - 3);
   // ⌘K / ⌘P from inside a picker switch to the palette (and ⌘⇧C / ⌘⇧N from the palette to a picker)
   // instead of stacking two keyboard lists.
-  createEffect(on(paletteOpen, (open) => open && setPickerOpen(null), { defer: true }));
-  createEffect(on(pickerOpen, (picker) => picker && setPaletteOpen(false), { defer: true }));
+  createEffect(paletteOpen, (open) => { open && setPickerOpen(null); }, { defer: true });
+  createEffect(pickerOpen, (picker) => { picker && setPaletteOpen(false); }, { defer: true });
 
   return (
     <header class="titlebar" data-tauri-drag-region>
@@ -40,13 +40,12 @@ export function TitleBar() {
 
       <button
         ref={clusterBtn}
-        class="picker-btn"
-        classList={{ open: pickerOpen() === "clusters" }}
+        class={["picker-btn", { open: pickerOpen() === "clusters" }]}
         onClick={() => openPicker("clusters")}
         title={withKeys("Clusters", "app.clusters")}
         aria-label={`Clusters: ${selectedClusters().join(", ") || "none selected"}`}
         aria-haspopup="dialog"
-        aria-expanded={pickerOpen() === "clusters"}
+        aria-expanded={pickerOpen() === "clusters" ? "true" : "false"}
         data-hint={keyOf("app.clusters")}
         data-hint-at="below"
       >
@@ -75,13 +74,12 @@ export function TitleBar() {
 
       <button
         ref={nsBtn}
-        class="picker-btn"
-        classList={{ open: pickerOpen() === "namespaces" }}
+        class={["picker-btn", { open: pickerOpen() === "namespaces" }]}
         onClick={() => openPicker("namespaces")}
         title={withKeys("Namespaces", "app.namespaces")}
         aria-label={`Namespaces: ${namespaces().join(", ") || "all"}`}
         aria-haspopup="dialog"
-        aria-expanded={pickerOpen() === "namespaces"}
+        aria-expanded={pickerOpen() === "namespaces" ? "true" : "false"}
         data-hint={keyOf("app.namespaces")}
         data-hint-at="below"
       >
@@ -134,8 +132,7 @@ export function TitleBar() {
         <Icon name={themePref() === "dark" ? "sun" : "moon"} size={15} />
       </button>
       <button
-        class="btn ghost icon"
-        classList={{ on: !!settingsOpen() }}
+        class={["btn ghost icon", { on: !!settingsOpen() }]}
         title={withKeys("Settings", "app.settings")}
         aria-label="Settings"
         aria-haspopup="dialog"

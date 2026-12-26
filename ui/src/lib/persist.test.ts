@@ -1,3 +1,4 @@
+import { flush } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { PrefsChange, PrefsSnapshot } from "./backend";
 import { arrayOf, clearPreferences, getAt, isBoolean, isNumber, isString, load, oneOf, persisted, recordOf, setAt } from "./persist";
@@ -113,6 +114,7 @@ describe("the app's files", () => {
     expect([tail(), clusters()]).toEqual([500, ["kind-a"]]);
     setTail(5000);
     setClusters(["kind-b"]);
+    flush();
     persist.save("openObject", null);
     expect(sent()).toEqual([]);
     await Promise.resolve();
@@ -131,13 +133,14 @@ describe("the app's files", () => {
     const [theme] = persist.setting("theme", "dark", oneOf("dark", "light", "system"));
     const [wrap] = persist.setting("logs.wrap", false, isBoolean);
     persist.settingsEdited({ theme: "system" }, null);
+    flush();
     expect([theme(), wrap()]).toEqual(["system", false]);
     expect(persist.settingsFile()).toEqual({ theme: "system" });
     // Broken: the settings stay as they are, and the error is said.
-    persist.settingsEdited({}, "expected value at line 1 column 2");
+    flush(() => persist.settingsEdited({}, "expected value at line 1 column 2"));
     expect(theme()).toBe("system");
     expect(persist.filesInfo()?.settingsError).toBe("expected value at line 1 column 2");
-    persist.settingsEdited({ theme: "sepia" }, null);
+    flush(() => persist.settingsEdited({ theme: "sepia" }, null));
     expect([theme(), persist.filesInfo()?.settingsError]).toEqual(["dark", null]);
     await Promise.resolve();
     expect(sent()).toEqual([]);
@@ -156,6 +159,7 @@ describe("the app's files", () => {
       // While that one is on its way, the next ones wait, and only the latest goes.
       setWidth(260);
       setWidth(270);
+      flush();
       persist.save("resource", "nodes");
       await vi.advanceTimersByTimeAsync(100);
       expect(batches).toHaveLength(1);
@@ -187,6 +191,7 @@ describe("the app's files", () => {
       setWidth(250);
       await vi.advanceTimersByTimeAsync(16);
       setWidth(260);
+      flush();
       expect(batches).toEqual([[{ doc: "state", key: "sidebarWidth", value: 240 }]]);
       await vi.advanceTimersByTimeAsync(persist.SEND_EVERY_MS);
       expect(batches).toEqual([[{ doc: "state", key: "sidebarWidth", value: 240 }], [{ doc: "state", key: "sidebarWidth", value: 260 }]]);

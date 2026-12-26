@@ -1,4 +1,4 @@
-import { createSignal, For, onCleanup, onMount, Show } from "solid-js";
+import { createSignal, For, onSettled, Show } from "solid-js";
 import { backend, type HubStats, isTauri } from "../lib/backend";
 import { keyLabel, withKeys } from "../lib/hotkeys";
 import { clusterColor, clusterStatus, selectedClusters, shortName } from "../state/clusters";
@@ -16,11 +16,11 @@ import { Icon } from "./Icon";
 
 export function StatusBar(props: { version: string }) {
   const [stats, setStats] = createSignal<HubStats>();
-  onMount(() => {
+  onSettled(() => {
     const poll = () => backend().stats().then(setStats, () => {});
     poll();
     const t = setInterval(poll, 4000);
-    onCleanup(() => clearInterval(t));
+    return () => clearInterval(t);
   });
 
   return (

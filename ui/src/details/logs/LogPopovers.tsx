@@ -72,7 +72,7 @@ export function LogSources(props: { ctx: LogCtx; anchor: HTMLElement; onClose: (
             const words = () => (lag() ? lagWords(lag()!) : undefined);
             const end = podEnd(r.s.pod);
             return (
-              <div class="lsrc" classList={{ off: !visible(r.s.id), gone: !!r.s.gone }}>
+              <div class={["lsrc", { off: !visible(r.s.id), gone: !!r.s.gone }]}>
                 <button class="btn sm ghost icon" title={visible(r.s.id) ? "Hide its lines" : "Show its lines"} onClick={() => toggle(r.s.id)}>
                   <Icon name={visible(r.s.id) ? "eye" : "eye-off"} size={12} />
                 </button>
@@ -129,7 +129,7 @@ export function LogFields(props: { ctx: LogCtx; anchor: HTMLElement; onClose: ()
       <div class="pop-list lfields">
         <For each={stats().fields} fallback={<div class="opt faint">No structured lines shown</div>}>
           {(f) => (
-            <div class="lfield" classList={{ open: open() === f.key }}>
+            <div class={["lfield", { open: open() === f.key }]}>
               <div class="lfield-row">
                 <button class="lfield-name" onClick={() => setOpen(open() === f.key ? null : f.key)}>
                   <Icon name={open() === f.key ? "chevron-down" : "chevron-right"} size={11} />
@@ -139,7 +139,7 @@ export function LogFields(props: { ctx: LogCtx; anchor: HTMLElement; onClose: ()
                   {Math.round((f.n / Math.max(1, stats().structured)) * 100)}%
                 </span>
                 <span class="faint lfield-distinct">{f.many ? `${MAX_VALUES}+` : count(f.values.size)} values</span>
-                <button class="btn sm ghost icon" classList={{ on: pinned().includes(f.key) }} title={pinned().includes(f.key) ? "Remove the column" : "Show as a column"} onClick={() => togglePinned(f.key)}>
+                <button class={["btn sm ghost icon", { on: pinned().includes(f.key) }]} title={pinned().includes(f.key) ? "Remove the column" : "Show as a column"} onClick={() => togglePinned(f.key)}>
                   <Icon name="columns" size={11} />
                 </button>
               </div>

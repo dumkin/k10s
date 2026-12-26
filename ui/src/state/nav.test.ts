@@ -1,4 +1,6 @@
+import { flush } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { advance } from "../test/turn";
 import type { ResourceInfo } from "../lib/backend";
 import { setClusterStatus, setContexts, setSelectedClustersRaw } from "./clusters";
 import {
@@ -54,61 +56,63 @@ describe("navigation history", () => {
   it("goes back to the previous view with its filter, selection and details", () => {
     setFilter("api");
     openDetails("z1/pod-uid", "logs");
-    navigate("deployments");
+    flush();
+    flush(() => navigate("deployments"));
     expect([resourceKey(), filter(), selectedKey(), detailsOpen()]).toEqual(["deployments", "", null, false]);
 
-    expect(goBack()).toBe(true);
+    expect(flush(goBack)).toBe(true);
     expect([resourceKey(), filter(), selectedKey(), detailsOpen(), detailsTab()]).toEqual(["pods", "api", "z1/pod-uid", true, "logs"]);
-    expect(goForward()).toBe(true);
+    expect(flush(goForward)).toBe(true);
     expect(resourceKey()).toBe("deployments");
-    expect(goForward()).toBe(false);
+    expect(flush(goForward)).toBe(false);
   });
 
   it("restores the namespaces a reveal widened, and forgets marks", () => {
-    openDetails("z1/rs-uid", "overview");
-    reveal({ cluster: "prod-eu-z1", resource: "pods", namespace: "ledger", name: "ledger-0" });
+    flush(() => openDetails("z1/rs-uid", "overview"));
+    flush(() => reveal({ cluster: "prod-eu-z1", resource: "pods", namespace: "ledger", name: "ledger-0" }));
     expect(namespaces()).toEqual(["payments", "ledger"]);
     setMarked(new Set(["z1/a"]));
-    goBack();
+    flush(goBack);
     expect(namespaces()).toEqual(["payments"]);
     expect(marked().size).toBe(0);
     expect(selectedKey()).toBe("z1/rs-uid");
   });
 
   it("a new navigation drops the forward history", () => {
-    navigate("deployments");
-    navigate("services");
-    goBack();
+    flush(() => navigate("deployments"));
+    flush(() => navigate("services"));
+    flush(goBack);
     expect(forwardTarget()?.resource).toBe("services");
-    navigate("nodes");
+    flush(() => navigate("nodes"));
     expect(forwardTarget()).toBeUndefined();
     expect(backTarget()?.resource).toBe("deployments");
   });
 
   it("is bounded", () => {
-    for (let i = 0; i < HISTORY_LIMIT + 20; i++) navigate(i % 2 ? "pods" : "deployments");
+    for (let i = 0; i < HISTORY_LIMIT + 20; i++) flush(() => navigate(i % 2 ? "pods" : "deployments"));
     let steps = 0;
-    while (goBack()) steps++;
+    while (flush(goBack)) steps++;
     expect(steps).toBe(HISTORY_LIMIT);
   });
 
   it("skips entries identical to the current view", () => {
-    setSelectedKey("z1/pod-uid");
+    flush(() => setSelectedKey("z1/pod-uid"));
     reveal({ cluster: "prod-eu-z1", resource: "pods", namespace: "payments", name: "pod" });
     // The reveal didn't change the view (yet): there is nothing to go back to.
-    expect(goBack()).toBe(false);
+    flush();
+    expect(flush(goBack)).toBe(false);
   });
 });
 
 describe("pending reveal", () => {
   it("is dropped when the user navigates elsewhere or goes back", () => {
-    reveal({ cluster: "prod-eu-z1", resource: "nodes", name: "node-1" });
+    flush(() => reveal({ cluster: "prod-eu-z1", resource: "nodes", name: "node-1" }));
     expect(pendingReveal()?.name).toBe("node-1");
-    navigate("services");
+    flush(() => navigate("services"));
     expect(pendingReveal()).toBeNull();
 
-    reveal({ cluster: "prod-eu-z1", resource: "nodes", name: "node-1" });
-    goBack();
+    flush(() => reveal({ cluster: "prod-eu-z1", resource: "nodes", name: "node-1" }));
+    flush(goBack);
     expect(pendingReveal()).toBeNull();
     expect(resourceKey()).toBe("services");
   });
@@ -117,22 +121,23 @@ describe("pending reveal", () => {
     // A mirror pod's owner is its Node: the reference comes with the pod's namespace.
     const res = (plural: string, kind: string, namespaced: boolean): ResourceInfo => ({ key: plural, group: "", version: "v1", kind, plural, singular: kind.toLowerCase(), namespaced, verbs: ["list"], shortNames: [], categories: [], subresources: [] });
     setSelectedClustersRaw(["prod-eu-z1"]);
-    setClusterStatus("prod-eu-z1", { state: "connected", info: { context: "prod-eu-z1", server: "https://127.0.0.1:6443", aggregatedDiscovery: true, resources: [res("pods", "Pod", true), res("nodes", "Node", false)] } });
-    reveal({ cluster: "prod-eu-z1", resource: "nodes", namespace: "kube-system", name: "node-1" });
+    setClusterStatus((draft) => { draft["prod-eu-z1"] = { state: "connected", info: { context: "prod-eu-z1", server: "https://127.0.0.1:6443", aggregatedDiscovery: true, resources: [res("pods", "Pod", true), res("nodes", "Node", false)] } }; });
+    flush();
+    flush(() => reveal({ cluster: "prod-eu-z1", resource: "nodes", namespace: "kube-system", name: "node-1" }));
     expect([resourceKey(), pendingReveal()?.namespace, namespaces()]).toEqual(["nodes", null, ["payments"]]);
     // Namespaced ones keep theirs (and widen the selection).
-    reveal({ cluster: "prod-eu-z1", resource: "pods", namespace: "kube-system", name: "etcd-node-1" });
+    flush(() => reveal({ cluster: "prod-eu-z1", resource: "pods", namespace: "kube-system", name: "etcd-node-1" }));
     expect([resourceKey(), pendingReveal()?.namespace, namespaces()]).toEqual(["pods", "kube-system", ["payments", "kube-system"]]);
-    setClusterStatus("prod-eu-z1", undefined!);
+    setClusterStatus((draft) => { delete draft["prod-eu-z1"]; });
     setSelectedClustersRaw([]);
   });
 
   it("expires when the object never shows up", () => {
     vi.useFakeTimers();
     reveal({ cluster: "prod-eu-z1", resource: "nodes", name: "node-1" });
-    vi.advanceTimersByTime(REVEAL_TIMEOUT_MS - 1);
+    advance(REVEAL_TIMEOUT_MS - 1);
     expect(pendingReveal()).not.toBeNull();
-    vi.advanceTimersByTime(1);
+    advance(1);
     expect(pendingReveal()).toBeNull();
   });
 });
@@ -151,9 +156,10 @@ describe("namespace memory", () => {
     rememberNamespaces(["ledger"]);
     rememberNamespaces(["orders", "Billing "]);
     // The other zones of the family run the same namespaces; another cluster has its own.
+    flush();
     expect(rememberedNamespaces(["prod-eu-z2"])).toEqual(["orders", "billing", "ledger"]);
     expect(rememberedNamespaces(["stage-us"])).toEqual([]);
-    rememberNamespaces(["web"], ["stage-us"]);
+    flush(() => rememberNamespaces(["web"], ["stage-us"]));
     expect(rememberedNamespaces(["prod-eu-z3", "stage-us"])).toEqual(["web", "orders", "billing", "ledger"]);
   });
 
@@ -174,38 +180,42 @@ describe("namespace memory", () => {
     rememberNamespaces(["ledger"], [payments]);
     rememberNamespaces(["checkout"], ["kubernetes-admin@cluster-1"]);
     rememberNamespaces(["web"], ["prod-eu"]);
+    flush();
     expect(rememberedNamespaces([payments])).toEqual(["ledger"]);
     expect(rememberedNamespaces([billing])).toEqual([]);
     expect(rememberedNamespaces(["kubernetes-admin@cluster-2"])).toEqual([]);
     expect(rememberedNamespaces(["prod-eu-z1"])).toEqual([]);
-    forgetNamespace("ledger", [billing]);
+    flush(() => forgetNamespace("ledger", [billing]));
     expect(rememberedNamespaces([payments])).toEqual(["ledger"]);
   });
 
   it("remembers nothing when namespaces are only picked (they are remembered once they work)", () => {
-    setNamespaces(["paymnets"]);
-    toggleNamespace("ledger");
+    flush(() => setNamespaces(["paymnets"]));
+    flush(() => toggleNamespace("ledger"));
     expect(namespaces()).toEqual(["paymnets", "ledger"]);
     expect(rememberedNamespaces()).toEqual([]);
   });
 
   it("forgets a name that is an Object.prototype key only when remembered", () => {
-    forgetNamespace("constructor");
+    flush(() => forgetNamespace("constructor"));
     expect(rememberedNamespaces()).toEqual([]);
     rememberNamespaces(["constructor", "ledger"]);
     forgetNamespace("constructor");
+    flush();
     expect(rememberedNamespaces()).toEqual(["ledger"]);
   });
 
   it("offers the namespaces the kubeconfig contexts set first", () => {
     rememberNamespaces(["ledger"]);
     setSelectedClustersRaw(["prod-eu-z1", "stage-us", "kind-local"]);
+    flush();
     expect(kubeconfigNamespaces()).toEqual(["payments", "checkout"]);
     expect(recentNamespaces()).toEqual(["payments", "checkout", "ledger"]);
   });
 
   it(`keeps the ${NAMESPACE_MEMORY_LIMIT} most recent per family`, () => {
     for (let i = 0; i < NAMESPACE_MEMORY_LIMIT + 5; i++) rememberNamespaces([`team-${i}`]);
+    flush();
     const kept = rememberedNamespaces();
     expect(kept).toHaveLength(NAMESPACE_MEMORY_LIMIT);
     expect(kept[0]).toBe(`team-${NAMESPACE_MEMORY_LIMIT + 4}`);
@@ -216,9 +226,11 @@ describe("namespace memory", () => {
   it("forgets a namespace (one that is gone) for the selected clusters only", () => {
     rememberNamespaces(["paymnets"]);
     setSelectedClustersRaw(["stage-us"]);
+    flush();
     rememberNamespaces(["paymnets"]);
     setSelectedClustersRaw(["prod-eu-z2"]);
-    forgetNamespace("paymnets");
+    flush();
+    flush(() => forgetNamespace("paymnets"));
     expect(rememberedNamespaces(["prod-eu-z1"])).toEqual([]);
     expect(rememberedNamespaces(["stage-us"])).toEqual(["paymnets"]);
   });
@@ -226,7 +238,8 @@ describe("namespace memory", () => {
   it("does not remember names that are not namespaces, or anything without clusters", () => {
     rememberNamespaces(["not_a_namespace"]);
     setSelectedClustersRaw([]);
-    rememberNamespaces(["ledger"]);
+    flush();
+    flush(() => rememberNamespaces(["ledger"]));
     expect(rememberedNamespaces(["prod-eu-z1"])).toEqual([]);
   });
 });
@@ -237,7 +250,7 @@ describe("marking with ⇧ (markTo)", () => {
     const i = rows.findIndex((r) => r.key === key);
     return i < 0 ? undefined : i;
   };
-  const to = (n: number) => markTo(rows, n, indexOf);
+  const to = (n: number) => flush(() => markTo(rows, n, indexOf));
   const marks = () => [...marked()].sort((a, b) => Number(a.slice(1)) - Number(b.slice(1)));
 
   beforeEach(() => {
@@ -248,6 +261,7 @@ describe("marking with ⇧ (markTo)", () => {
   it("marks from the cursor to where it goes, unmarking on the way back, and keeps the marks made before", () => {
     setMarked(new Set(["r1"]));
     setSelectedKey("r4");
+    flush();
     to(6);
     expect([marks(), selectedKey()]).toEqual([["r1", "r4", "r5", "r6"], "r6"]);
     to(5);
@@ -263,13 +277,14 @@ describe("marking with ⇧ (markTo)", () => {
   });
 
   it("starts again at the cursor after anything else changed the marks or moved it", () => {
-    setSelectedKey("r2");
+    flush(() => setSelectedKey("r2"));
     to(4);
     toggleMark("r8");
+    flush();
     to(5);
     // From r4 (where the cursor was), not from r2: r2…r4 and r8 stay marked.
     expect(marks()).toEqual(["r2", "r3", "r4", "r5", "r8"]);
-    setSelectedKey("r7");
+    flush(() => setSelectedKey("r7"));
     to(6);
     expect(marks()).toEqual(["r2", "r3", "r4", "r5", "r6", "r7", "r8"]);
     to(8);
@@ -277,7 +292,7 @@ describe("marking with ⇧ (markTo)", () => {
   });
 
   it("starts at the cursor when the row it started at is gone, and at the row moved to without a cursor", () => {
-    setSelectedKey("r3");
+    flush(() => setSelectedKey("r3"));
     to(5);
     rows = rows.filter((r) => r.key !== "r3");
     // r5 is at 4 now: one down from it.
@@ -285,6 +300,7 @@ describe("marking with ⇧ (markTo)", () => {
     expect([marks(), selectedKey()]).toEqual([["r3", "r4", "r5", "r6"], "r6"]);
     setMarked(new Set<string>());
     setSelectedKey("gone");
+    flush();
     to(0);
     expect([marks(), selectedKey()]).toEqual([["r0"], "r0"]);
   });

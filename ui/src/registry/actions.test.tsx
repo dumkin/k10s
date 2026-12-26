@@ -1,5 +1,7 @@
-import { render } from "solid-js/web";
+import { flush } from "solid-js";
+import { render } from "@solidjs/web";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { dispatch } from "../test/turn";
 
 const engine = vi.hoisted(() => ({
   scale: vi.fn(async (_target: unknown, _replicas: number): Promise<void> => {}),
@@ -53,17 +55,17 @@ const tick = (ms = 0) => new Promise((r) => setTimeout(r, ms));
 const armed = () => tick(DIALOG_ARM_MS + 20);
 const deployment = (cl: string, n: string, desired: number): UIRow => ({ key: `${cl}/${n}`, cl, u: n, n, ns: "payments", rv: "1", t: 0, s: Tone.Ok, c: [[desired, desired]] });
 const ctxOf = (rows: UIRow[]): ActionContext => ({ resourceKey: "deployments.apps", rows });
-const run = (id: string, ctx: ActionContext) => actionsFor(ctx).find((a) => a.id === id)!.run(ctx) as Promise<void>;
+const run = (id: string, ctx: ActionContext) => flush(() => actionsFor(ctx).find((a) => a.id === id)!.run(ctx) as Promise<void>);
 const title = () => document.querySelector(".dialog h2")?.textContent;
 const button = (label: string) => [...document.querySelectorAll<HTMLButtonElement>(".dialog button")].find((b) => b.textContent?.trim() === label)!;
-const mouseClick = (el: Element) => el.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, detail: 1 }));
+const mouseClick = (el: Element) => dispatch(el, new MouseEvent("click", { bubbles: true, cancelable: true, detail: 1 }));
 const input = () => document.querySelector<HTMLInputElement>(".dialog input")!;
 const type = (value: string) => {
   input().value = value;
-  input().dispatchEvent(new InputEvent("input", { bubbles: true }));
+  dispatch(input(), new InputEvent("input", { bubbles: true }));
 };
 const key = (k: string, init: KeyboardEventInit = {}) =>
-  document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true, ...init }));
+  dispatch(document.activeElement!, new KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true, ...init }));
 const modEnter = (init: KeyboardEventInit = {}) => key("Enter", { ...(isMac ? { metaKey: true } : { ctrlKey: true }), ...init });
 
 describe("scale", () => {
@@ -302,7 +304,7 @@ const pod = (cl: string, n: string): UIRow => ({ key: `${cl}/${n}`, cl, u: `uid-
 const confirmField = () => document.querySelector<HTMLInputElement>(".dlg-confirm input");
 const typeConfirmation = (value: string) => {
   confirmField()!.value = value;
-  confirmField()!.dispatchEvent(new InputEvent("input", { bubbles: true }));
+  dispatch(confirmField()!, new InputEvent("input", { bubbles: true }));
 };
 
 describe("delete", () => {
@@ -425,7 +427,7 @@ describe("an action by its id (what its key runs)", () => {
     for (const ctx of [one, two]) expect(actionsFor(ctx).map((a) => shape(actionFor(a.id, ctx)))).toEqual(actionsFor(ctx).map(shape));
     // Left out where the rows are of a kind it isn't for, several where it takes one, none at all.
     expect([actionFor("shell", one), actionFor("events", two), actionFor("restart", ctxOf([])), actionFor("nope", one)]).toEqual([undefined, undefined, undefined, undefined]);
-    noteReadOnlyRefusal();
+    flush(noteReadOnlyRefusal);
     expect(actionFor("restart", two)).toMatchObject({ disabled: READ_ONLY_HINT });
   });
 });
@@ -434,7 +436,7 @@ describe("read-only mode", () => {
   const deploy = ctxOf([deployment("prod-eu-z1", "web", 2)]);
 
   it("shows mutating actions locked, with the reason, and never asks or calls the engine", async () => {
-    noteReadOnlyRefusal();
+    flush(noteReadOnlyRefusal);
     const acts = actionsFor(deploy);
     const restart = acts.find((a) => a.id === "restart")!;
     expect(restart).toMatchObject({ disabled: READ_ONLY_HINT, icon: "lock" });
@@ -491,6 +493,7 @@ describe("permissions (RBAC)", () => {
     expect(restart.note).toBe("1 of 2 not allowed — you may not patch deployments in payments on prod-eu-z2 — they are left out");
 
     const done = restart.run(ctxOf(pair)) as Promise<void>;
+    flush();
     expect(toasts().at(-1)).toMatchObject({ title: "Left out 1 of 2: no permission", detail: "You may not patch deployments in payments on prod-eu-z2." });
     // One cluster, one object: a click confirms it.
     expect(title()).toBe("Restart web?");

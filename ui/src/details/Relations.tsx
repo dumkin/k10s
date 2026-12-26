@@ -1,4 +1,4 @@
-import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show } from "solid-js";
+import { createEffect, createMemo, createSignal, For, onSettled, Show } from "solid-js";
 import { Icon, type IconName } from "../components/Icon";
 import { backend, type GraphMessage, type GraphNode, type GraphRel, Tone } from "../lib/backend";
 import { age } from "../lib/format";
@@ -121,10 +121,9 @@ export function RelationsTab(props: DetailProps) {
   const [legend, setLegend] = createSignal(false);
   let scroller: HTMLDivElement | undefined;
 
-  onMount(() => {
+  onSettled(() => {
     const row = props.row;
     const sub = backend().subscribeRelations({ cluster: row.cl, resource: props.resourceKey, namespace: row.ns ?? null, name: row.n }, (g) => setGraph(g));
-    onCleanup(() => sub.close());
     if (scroller) {
       // In steps, after the frame: a scroll bar coming and going must not make the layout flip back and forth.
       const measure = () => {
@@ -134,8 +133,11 @@ export function RelationsTab(props: DetailProps) {
       const ro = new ResizeObserver(() => requestAnimationFrame(measure));
       ro.observe(scroller);
       measure();
-      onCleanup(() => ro.disconnect());
+      return () => ro.disconnect();
     }
+    return () => {
+      sub.close();
+    };
   });
 
   const g = () => graph();
@@ -145,7 +147,7 @@ export function RelationsTab(props: DetailProps) {
   });
   /** Cards by id, and the ids in order: cards keep their DOM node across updates, and glide to where they go. */
   const cardById = createMemo(() => new Map((lay()?.cards ?? []).map((c) => [c.id, c])));
-  const cardIds = createMemo(() => (lay()?.cards ?? []).map((c) => c.id), undefined, { equals: (a, b) => a.length === b.length && a.every((x, i) => x === b[i]) });
+  const cardIds = createMemo(() => (lay()?.cards ?? []).map((c) => c.id), { equals: (a, b) => a.length === b.length && a.every((x, i) => x === b[i]) });
   const focusCard = () => lay()?.cards.find((c) => c.focus);
   const hot = createMemo(() => {
     const l = lay();
@@ -157,8 +159,7 @@ export function RelationsTab(props: DetailProps) {
 
   // The focus in view when the graph first comes (it may be wide).
   let centred = false;
-  createEffect(() => {
-    const f = focusCard();
+  createEffect(focusCard, (f) => {
     if (!f || centred || !scroller) return;
     centred = true;
     requestAnimationFrame(() => scroller && (scroller.scrollLeft = Math.max(0, f.x + f.w / 2 - scroller.clientWidth / 2)));
@@ -225,10 +226,10 @@ export function RelationsTab(props: DetailProps) {
     <div class="rel">
       <div class="toolbar">
         <div class="seg">
-          <button class="btn sm ghost" classList={{ on: mode() === "graph" }} onClick={() => setMode("graph")}>
+          <button class={["btn sm ghost", { on: mode() === "graph" }]} onClick={() => setMode("graph")}>
             <Icon name="relations" size={12} /> Graph
           </button>
-          <button class="btn sm ghost" classList={{ on: mode() === "list" }} onClick={() => setMode("list")}>
+          <button class={["btn sm ghost", { on: mode() === "list" }]} onClick={() => setMode("list")}>
             <Icon name="list" size={12} /> List
           </button>
         </div>
@@ -247,7 +248,7 @@ export function RelationsTab(props: DetailProps) {
           <span class="spinner" title="Reading what relates to it" />
         </Show>
         <Show when={mode() === "graph"}>
-          <button class="btn sm ghost" classList={{ on: legend() }} onClick={() => setLegend(!legend())} title="What the colours mean">
+          <button class={["btn sm ghost", { on: legend() }]} onClick={() => setLegend(!legend())} title="What the colours mean">
             <Icon name="info" size={12} />
           </button>
         </Show>
@@ -281,7 +282,7 @@ export function RelationsTab(props: DetailProps) {
           <span class="faint">Reading what relates to {props.row.n}…</span>
         </div>
       </Show>
-      <div class="rel-scroll" ref={scroller} tabIndex={0} onKeyDown={onKey} onClick={(e) => e.target === e.currentTarget && select(null)}>
+      <div class="rel-scroll" ref={scroller} tabindex={0} onKeyDown={onKey} onClick={(e) => e.target === e.currentTarget && select(null)}>
         <Show when={mode() === "graph" && lay()}>
           {(l) => (
             <div class="rel-canvas" style={{ width: `${l().width}px`, height: `${l().height}px` }} onClick={(e) => e.target === e.currentTarget && select(null)}>
@@ -295,8 +296,7 @@ export function RelationsTab(props: DetailProps) {
                   {(e) => (
                     <path
                       d={e.path}
-                      class={`rel-edge rel-g-${REL_GROUP[e.rel]}`}
-                      classList={{ hot: !!hot()?.edges.has(e.id), dim: !!hot() && !hot()!.edges.has(e.id) }}
+                      class={[`rel-edge rel-g-${REL_GROUP[e.rel]}`, { hot: !!hot()?.edges.has(e.id), dim: !!hot() && !hot()!.edges.has(e.id) }]}
                       marker-end="url(#rel-arrow)"
                     />
                   )}
@@ -370,8 +370,7 @@ function CardView(props: { card: Card; cluster: string; selected: boolean; hot: 
   };
   return (
     <div
-      class="rel-card"
-      classList={{
+      class={["rel-card", {
         focus: c().focus,
         sel: props.selected,
         hot: props.hot,
@@ -381,7 +380,7 @@ function CardView(props: { card: Card; cluster: string; selected: boolean; hot: 
         optional: !!n()?.optional,
         unknown: !!n()?.unknown,
         openable: !!n()?.resource && !n()?.missing,
-      }}
+      }]}
       style={style()}
       title={title()}
       onMouseEnter={() => props.onHover(true)}

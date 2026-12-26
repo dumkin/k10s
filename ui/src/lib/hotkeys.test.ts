@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { dispatch } from "../test/turn";
 import type { KeyId } from "./keymap";
 
 type Hotkeys = typeof import("./hotkeys");
@@ -110,7 +111,7 @@ describe("installHotkeys", () => {
     const off = bindAll(["ctrl+d", "shift+r", "/", "j"].map((combo) => ({ combo, run: () => void fired.push(combo) })));
     const press = (init: KeyboardEventInit) => {
       const e = key(init);
-      document.body.dispatchEvent(e);
+      dispatch(document.body, e);
       return e;
     };
     expect(press({ key: "d", code: "KeyD", ctrlKey: true }).defaultPrevented).toBe(true);
@@ -132,7 +133,7 @@ describe("installHotkeys", () => {
       bind({ combo: "escape", run: tried("second") }),
       bind({ combo: "mod+escape", priority: 100, run: tried("other combo") }),
     ];
-    const esc = () => document.body.dispatchEvent(key({ key: "Escape", code: "Escape" }));
+    const esc = () => dispatch(document.body, key({ key: "Escape", code: "Escape" }));
     esc();
     expect(fired).toEqual(["declines", "first"]);
     offs[0]();
@@ -175,7 +176,7 @@ describe("terminals", () => {
     document.body.append(term);
     const press = (init: KeyboardEventInit) => {
       const e = key(init);
-      input.dispatchEvent(e);
+      dispatch(input, e);
       return e;
     };
     // Escape belongs to vi, j to the shell: left alone (not even default-prevented).
@@ -209,7 +210,7 @@ async function withSettings(settings: Record<string, unknown>, platform: "MacInt
 describe("commands of the keymap", () => {
   const press = (init: KeyboardEventInit, target: EventTarget = document.body) => {
     const e = key(init);
-    target.dispatchEvent(e);
+    dispatch(target, e);
     return e;
   };
 

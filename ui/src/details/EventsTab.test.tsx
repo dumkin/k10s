@@ -1,4 +1,4 @@
-import { render } from "solid-js/web";
+import { render } from "@solidjs/web";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Tone, type ViewSpec } from "../lib/backend";
 import type { FeedState, UIRow } from "../state/view";

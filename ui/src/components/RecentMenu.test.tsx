@@ -1,6 +1,7 @@
 import { createSignal } from "solid-js";
-import { render } from "solid-js/web";
+import { render } from "@solidjs/web";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { dispatch } from "../test/turn";
 import { installHotkeys } from "../lib/hotkeys";
 import { createRecentMenu } from "./RecentMenu";
 
@@ -43,7 +44,7 @@ function field(rect: Partial<DOMRect>, align: "left" | "right" = "left") {
   input.focus();
   const press = (init: KeyboardEventInit) => {
     const e = new KeyboardEvent("keydown", { bubbles: true, cancelable: true, ...init });
-    input.dispatchEvent(e);
+    dispatch(input, e);
     return e;
   };
   return { press, picked };

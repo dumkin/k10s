@@ -1,4 +1,4 @@
-import { batch, createSignal } from "solid-js";
+import { createSignal } from "solid-js";
 import type { ObjectRef } from "../lib/backend";
 import { isBoolean, isObject, oneOf, persisted } from "../lib/persist";
 import { registerCommands } from "./commands";
@@ -39,11 +39,9 @@ const [marking, setMarking] = createSignal<{ of: string; with: CompareRef[]; key
 /** Compares the first of `rows` with the others: its Compare tab opens. */
 export function compareRows(rows: UIRow[], resource: string) {
   if (!rows.length) return;
-  batch(() => {
-    setMarking({ of: refId(rowRef(rows[0], resource)), with: rows.slice(1).map((r) => rowRef(r, resource)), keys: rows.map((r) => r.key) });
-    openDetails(rows[0].key, COMPARE_TAB);
-    setDetailsTab(COMPARE_TAB);
-  });
+  setMarking({ of: refId(rowRef(rows[0], resource)), with: rows.slice(1).map((r) => rowRef(r, resource)), keys: rows.map((r) => r.key) });
+  openDetails(rows[0].key, COMPARE_TAB);
+  setDetailsTab(COMPARE_TAB);
 }
 
 /** What `self` is compared with: the rows marked with it, then the pins (itself left out). */
@@ -57,10 +55,8 @@ export function comparedWith(self: CompareRef): { ref: CompareRef; marked: boole
 
 /** No longer compares with `r`: unpinned, and left out of the rows marked. */
 export function unpin(r: CompareRef) {
-  batch(() => {
-    setPins((prev) => prev.filter((p) => !sameRef(p, r)));
-    setMarking((m) => m && { ...m, with: m.with.filter((x) => !sameRef(x, r)) });
-  });
+  setPins((prev) => prev.filter((p) => !sameRef(p, r)));
+  setMarking((m) => m && { ...m, with: m.with.filter((x) => !sameRef(x, r)) });
 }
 
 /**

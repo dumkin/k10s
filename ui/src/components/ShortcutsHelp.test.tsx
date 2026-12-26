@@ -1,5 +1,7 @@
-import { render } from "solid-js/web";
+import { flush } from "solid-js";
+import { render } from "@solidjs/web";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
+import { dispatch } from "../test/turn";
 import { comboLabel, installHotkeys } from "../lib/hotkeys";
 import { keyCommand } from "../lib/keymap";
 import { settingsEdited, useFiles } from "../lib/persist";
@@ -22,21 +24,22 @@ describe("keyboard shortcuts sheet", () => {
   it("opens, lists the keys by where they work, and closes with Esc", () => {
     dispose = render(() => <ShortcutsHelp />, document.body.appendChild(document.createElement("div")));
     expect(document.querySelector(".help-sheet")).toBeNull();
-    setHelpOpen(true);
+    flush(() => setHelpOpen(true));
     const groups = [...document.querySelectorAll(".hs-group h3")].map((h) => h.textContent);
     expect(groups).toEqual(["Anywhere", "Table", "Actions", "Details", "Logs", "Terminals", "Palette and pickers", "Menus, lists and panels"]);
     expect(document.querySelector(".hs-row")?.textContent).toMatch(/Command palette/);
-    document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", code: "Escape", bubbles: true, cancelable: true }));
+    dispatch(document.body, new KeyboardEvent("keydown", { key: "Escape", code: "Escape", bubbles: true, cancelable: true }));
     expect([helpOpen(), document.querySelector(".help-sheet")]).toEqual([false, null]);
   });
 
   it("finds rows by what they do and by their keys; Esc clears the search, then closes", () => {
     dispose = render(() => <ShortcutsHelp />, document.body.appendChild(document.createElement("div")));
     setHelpOpen(true);
+    flush();
     const search = document.querySelector<HTMLInputElement>(".hs-search input")!;
     const type = (text: string) => {
       search.value = text;
-      search.dispatchEvent(new InputEvent("input", { bubbles: true }));
+      dispatch(search, new InputEvent("input", { bubbles: true }));
     };
     const rows = () => [...document.querySelectorAll(".hs-row .hs-text")].map((t) => t.textContent);
     type("pause");
@@ -45,7 +48,7 @@ describe("keyboard shortcuts sheet", () => {
     expect(rows()).toEqual(["Actions menu of the selection, as a right-click opens it"]);
     type("no such thing");
     expect(document.querySelector(".hs-none")?.textContent).toMatch(/No shortcut matches/);
-    const esc = () => search.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", code: "Escape", bubbles: true, cancelable: true }));
+    const esc = () => dispatch(search, new KeyboardEvent("keydown", { key: "Escape", code: "Escape", bubbles: true, cancelable: true }));
     esc();
     expect([helpOpen(), search.value]).toEqual([true, ""]);
     esc();
@@ -71,6 +74,7 @@ describe("the keys of commands in the sheet", () => {
     useFiles({ settings: {}, state: {}, settingsError: null, settingsPath: null, statePath: null }, async () => {}, async () => {});
     dispose = render(() => <ShortcutsHelp />, document.body.appendChild(document.createElement("div")));
     setHelpOpen(true);
+    flush();
     const keys = (text: string) => {
       const row = [...document.querySelectorAll(".hs-row")].find((r) => r.querySelector(".hs-text")?.textContent?.startsWith(text));
       return [...(row?.querySelectorAll(".sc-keys > span") ?? [])].map((k) => k.textContent);
@@ -79,14 +83,14 @@ describe("the keys of commands in the sheet", () => {
     // A row of several commands shows the first key of each; a row of one command, all of its keys.
     expect(keys("Wrap / timestamps")).toEqual(["W", "T", "V", "H"]);
     expect(keys("Delete")).toEqual([label("ctrl+d"), "/", label("mod+backspace")]);
-    settingsEdited({ keys: { logs: { wrap: ["alt+w", "w"], timestamps: null }, action: { delete: "mod+backspace" } } }, null);
+    flush(() => settingsEdited({ keys: { logs: { wrap: ["alt+w", "w"], timestamps: null }, action: { delete: "mod+backspace" } } }, null));
     expect(keys("Wrap / timestamps")).toEqual([label("alt+w"), "—", "V", "H"]);
     expect(keys("Delete")).toEqual([label("mod+backspace")]);
     const search = document.querySelector<HTMLInputElement>(".hs-search input")!;
     search.value = "alt+w";
-    search.dispatchEvent(new InputEvent("input", { bubbles: true }));
+    dispatch(search, new InputEvent("input", { bubbles: true }));
     expect([...document.querySelectorAll(".hs-row .hs-text")].map((t) => t.textContent)).toEqual(["Wrap / timestamps / pretty (JSON, logfmt) / histogram"]);
-    settingsEdited({}, null);
+    flush(() => settingsEdited({}, null));
     expect(document.querySelector(".hs-none")?.textContent).toMatch(/No shortcut matches/);
   });
 });

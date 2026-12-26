@@ -1,4 +1,5 @@
-import { batch, createComputed, createEffect, createMemo, createRenderEffect, createSignal, For, Index, type JSX, Match, on, onCleanup, onMount, Show, Switch, untrack } from "solid-js";
+import { createEffect, createMemo, createSignal, flush, For, Match, onCleanup, onSettled, Show, Switch, untrack } from "solid-js";
+import { type JSX } from "@solidjs/web";
 import { Icon } from "../../components/Icon";
 import { Kbd } from "../../components/Kbd";
 import { Popover } from "../../components/Popover";
@@ -183,22 +184,20 @@ export function LogLines(props: { ctx: LogCtx; ref: (h: LinesHandle | undefined)
   /** Heights of expanded lines' details, as measured. */
   const [measured, setMeasured] = createSignal<ReadonlyMap<Line, number>>(new Map());
 
-  onMount(() => {
+  onSettled(() => {
     // The box with its scroll bars: which lines are drawn does not depend on a scroll bar coming and going. A box
     // of no height (a dock tab not shown) draws nothing.
-    const ro = new ResizeObserver(() =>
-      batch(() => {
-        setHeight(el.offsetHeight);
-        setWidth(el.offsetWidth);
-      }),
-    );
+    const ro = new ResizeObserver(() => {
+      setHeight(el.offsetHeight);
+      setWidth(el.offsetWidth);
+    });
     ro.observe(el);
-    onCleanup(() => ro.disconnect());
     const ctx2d = document.createElement("canvas").getContext("2d");
     if (ctx2d) {
       ctx2d.font = getComputedStyle(el).font;
       setCharW(ctx2d.measureText("0123456789").width / 10 || 7);
     }
+    return () => ro.disconnect();
   });
 
   // ------------------------------------------------------------------ columns
@@ -215,22 +214,26 @@ export function LogLines(props: { ctx: LogCtx; ref: (h: LinesHandle | undefined)
   // and only gets wider: rows are not drawn again as lines come.
   let seen = new Map<string, Column>();
   let seenIn = c.buffer();
-  createComputed(on(pinned, () => (seen = new Map()), { defer: true }));
+  let seenFor: readonly string[] | undefined;
   const columns = createMemo<Column[]>(
     () => {
-      if (!pretty() || !pinned().length) return [];
-      c.version();
-      if (c.buffer() !== seenIn) {
+      const keys = pinned();
+      // Invalidate before the first sample with the new pins. An effect
+      // would clear that sample *after* it rendered.
+      if (keys !== seenFor || c.buffer() !== seenIn) {
+        seenFor = keys;
         seenIn = c.buffer();
         seen = new Map();
       }
+      if (!pretty() || !keys.length) return [];
+      c.version();
       const v = c.shown();
       const widths = new Map<string, number[]>();
       const numbers = new Map<string, number>();
       for (let k = v.length - 1, n = 0; k >= 0 && n < 400; k--, n++) {
         const s = c.structures.get(v[k]);
         if (!s) continue;
-        for (const key of pinned()) {
+        for (const key of keys) {
           const val = key === "msg" ? s.msg : s.fields.find(([f]) => f === key)?.[1];
           if (val === undefined) continue;
           let w = widths.get(key);
@@ -246,12 +249,9 @@ export function LogLines(props: { ctx: LogCtx; ref: (h: LinesHandle | undefined)
         const was = seen.get(key);
         seen.set(key, was ? { key, w: Math.max(was.w, col.w), num: was.num } : col);
       }
-      return pinned().flatMap((k) => seen.get(k) ?? []);
-    },
-    [],
-    { equals: (a, b) => a.length === b.length && a.every((x, k) => x.key === b[k].key && x.w === b[k].w && x.num === b[k].num) },
-  );
-  const pinnedKeys = createMemo(() => columns().map((x) => x.key), [], { equals: (a, b) => a.length === b.length && a.every((x, k) => x === b[k]) });
+      return keys.flatMap((k) => seen.get(k) ?? []);
+    }, { equals: (a, b) => a.length === b.length && a.every((x, k) => x.key === b[k].key && x.w === b[k].w && x.num === b[k].num) });
+  const pinnedKeys = createMemo(() => columns().map((x) => x.key), { equals: (a, b) => a.length === b.length && a.every((x, k) => x === b[k]) });
   /** The tooltips of a line's expand button, with the key of `logs.expand`: the same for every line, made once. */
   const expandTitles = createMemo(() => ({ open: withKeys("Collapse", "logs.expand"), closed: withKeys("Expand: fields, time, source", "logs.expand") }));
   const colChars = () => columns().reduce((n, x) => n + x.w + 2, 0) + (pretty() ? 6 : 0);
@@ -376,11 +376,10 @@ export function LogLines(props: { ctx: LogCtx; ref: (h: LinesHandle | undefined)
   let graceUntil = 0;
   let pressed = false;
   /** The screen holds on to what is at `y` now. */
-  const here = (y: number) =>
-    batch(() => {
-      setTop(y);
-      setAnchor(placeAt(y));
-    });
+  const here = (y: number) => {
+    setTop(y);
+    setAnchor(placeAt(y));
+  };
   /** Before the layout changes: where the view is now (it may have scrolled since its last scroll event). */
   const sync = () => {
     if (!el || !shownBox() || following()) return;
@@ -403,24 +402,23 @@ export function LogLines(props: { ctx: LogCtx; ref: (h: LinesHandle | undefined)
     report();
   };
   // The one writer of the vertical scroll position.
-  createEffect(
-    // (While following, each change of the lines pins it anew: the place held when it stops is never stale.)
-    on([viewTop, following, () => following() && layout()], ([y, f]) => {
-      if (!shownBox()) return;
-      if (f) return pin();
-      if (Math.abs(el.scrollTop - y) <= 1) return;
-      el.scrollTop = y;
-      lastY = expectY = el.scrollTop;
-      // (Clamped — the content got shorter than the place: the screen holds on to where it ended up.)
-      if (Math.abs(expectY - y) > 1) here(expectY);
-      else setTop(expectY);
-      report();
-    }),
-  );
+  createEffect(() => [viewTop(), following(), shownBox(), following() && layout()] as const, ([y, f, visible]) => {
+    if (!visible) return;
+    if (f) return pin();
+    if (Math.abs(el.scrollTop - y) <= 1) return;
+    el.scrollTop = y;
+    lastY = expectY = el.scrollTop;
+    // (Clamped — the content got shorter than the place: the screen holds on to where it ended up.)
+    if (Math.abs(expectY - y) > 1) here(expectY);
+    else setTop(expectY);
+    report();
+  });
   // A line picked is what the screen holds on to (a filter cleared shows what was around it, it stays put).
-  createEffect(on(c.selected, () => !following() && here(el.scrollTop), { defer: true }));
+  createEffect(() => [c.selected(), following()] as const, ([line, f], prev) => {
+    if (!f && line !== prev?.[0]) here(el.scrollTop);
+  }, { defer: true });
   // Shown again (a dock tab picked): the lines that waited meanwhile come in now, not at the hidden view's pace.
-  createEffect(on(shownBox, (shown) => shown && c.flush(), { defer: true }));
+  createEffect(shownBox, (shown) => { shown && c.flush(); }, { defer: true });
 
   // ------------------------------------------------------------------ sideways
   // A nowrap row draws its text up to the screen's right edge and a margin on (see hwindow). The content is as wide
@@ -434,13 +432,13 @@ export function LogLines(props: { ctx: LogCtx; ref: (h: LinesHandle | undefined)
     const sel = window.getSelection();
     setSelecting(pressed || (!!sel && !sel.isCollapsed && !!sel.anchorNode && el.contains(sel.anchorNode)));
   };
-  onMount(() => {
+  onSettled(() => {
     document.addEventListener("selectionchange", updateSelecting);
-    onCleanup(() => document.removeEventListener("selectionchange", updateSelecting));
+    return () => document.removeEventListener("selectionchange", updateSelecting);
   });
-  const hEnd = createMemo<number>((prev) => (wrap() ? Number.POSITIVE_INFINITY : textEnd(prev, Math.ceil((left() + width() - textX()) / charW()), selecting())), WHOLE);
+  const hEnd = createMemo<number>((prev = WHOLE) => (wrap() ? Number.POSITIVE_INFINITY : textEnd(prev, Math.ceil((left() + width() - textX()) / charW()), selecting())));
   /** How much of a line is coloured: what is drawn while following and reading; all of it once scrolled that far. */
-  const tokenUpTo = createMemo<number>((prev) => (selecting() ? prev : Math.max(prev, hEnd() <= TOKEN_UPTO ? TOKEN_UPTO : Number.POSITIVE_INFINITY)), TOKEN_UPTO);
+  const tokenUpTo = createMemo<number>((prev = TOKEN_UPTO) => (selecting() ? prev : Math.max(prev, hEnd() <= TOKEN_UPTO ? TOKEN_UPTO : Number.POSITIVE_INFINITY)));
   const [textCols, setTextCols] = createSignal(0);
   /** What a row's width depends on besides its text (pretty, time, sources, columns, wrapping) and the lines' start. */
   const widthKey = createMemo(() => `${pretty()}|${showTs()}|${srcChars()}|${colChars()}|${wrap()}|${!layout().lines.length}`);
@@ -457,11 +455,10 @@ export function LogLines(props: { ctx: LogCtx; ref: (h: LinesHandle | undefined)
     }
     if (n > widest) setTextCols((widest = n));
   };
-  createEffect(on(widthKey, () => noteCols(0), { defer: true }));
+  createEffect(widthKey, () => { noteCols(0); }, { defer: true });
   // The note above the lines is as wide as the content gets (its end can be scrolled to).
-  createRenderEffect(() => {
-    widthKey();
-    if (note()) noteCols(droppedNote().length + 4);
+  createEffect(() => [widthKey(), note(), droppedNote()] as const, ([, hasNote, text]) => {
+    if (hasNote) noteCols(text.length + 4);
   });
   const contentWidth = () => (wrap() ? undefined : `calc(${prefixCols() + textCols()}ch + ${ROW_EXTRA}px)`);
 
@@ -502,10 +499,7 @@ export function LogLines(props: { ctx: LogCtx; ref: (h: LinesHandle | undefined)
         chars += drawnChars(L.lines[e], end);
       }
       return [s, e];
-    },
-    [0, 0],
-    { equals: (a, b) => a[0] === b[0] && a[1] === b[1] },
-  );
+    }, { equals: (a, b) => a[0] === b[0] && a[1] === b[1] });
   const startIndex = () => range()[0];
   const windowLines = createMemo(() => layout().lines.slice(range()[0], range()[1]));
   // The rows are drawn by a key of their entry's: the same one while its lines stay as they are (a node stays with its
@@ -529,18 +523,16 @@ export function LogLines(props: { ctx: LogCtx; ref: (h: LinesHandle | undefined)
     const user = !ours && (pressed || now < gestureUntil || now < keyUntil);
     // Scrolled up to the top: earlier lines are read (and come in above what is on screen).
     if (user && y < lastY && y <= LINE_H && c.earlier().phase === "more") c.loadEarlier();
-    batch(() => {
-      if (el.scrollLeft !== untrack(left)) setLeft(el.scrollLeft);
-      if (!ours) here(y);
-      if (y !== lastY) lean(y < lastY ? -1 : 1);
-      // Up from the bottom stops following, down to it starts it again: the content getting shorter under the
-      // screen (a filter) moves the view up while it is at the bottom, which is neither.
-      if (!ours && c.pausedAt() === null) {
-        const atBottom = y + el.clientHeight >= el.scrollHeight - 24;
-        if (following() && y < lastY - 1 && !atBottom && now > graceUntil) c.setFollow(false);
-        else if (!following() && y > lastY && atBottom) c.setFollow(true);
-      }
-    });
+    if (el.scrollLeft !== untrack(left)) setLeft(el.scrollLeft);
+    if (!ours) here(y);
+    if (y !== lastY) lean(y < lastY ? -1 : 1);
+    // Up from the bottom stops following, down to it starts it again: the content getting shorter under the
+    // screen (a filter) moves the view up while it is at the bottom, which is neither.
+    if (!ours && c.pausedAt() === null) {
+      const atBottom = y + el.clientHeight >= el.scrollHeight - 24;
+      if (following() && y < lastY - 1 && !atBottom && now > graceUntil) c.setFollow(false);
+      else if (!following() && y > lastY && atBottom) c.setFollow(true);
+    }
     lastY = y;
     report();
   };
@@ -549,12 +541,15 @@ export function LogLines(props: { ctx: LogCtx; ref: (h: LinesHandle | undefined)
   const onWheel = (e: WheelEvent) => {
     const now = performance.now();
     gestureUntil = now + GESTURE_MS;
-    if (following() && e.deltaY < 0 && el.scrollTop > 0 && Math.abs(e.deltaY) >= Math.abs(e.deltaX) && now > graceUntil)
-      batch(() => {
+    if (following() && e.deltaY < 0 && el.scrollTop > 0 && Math.abs(e.deltaY) >= Math.abs(e.deltaX) && now > graceUntil) {
+      // Commit the handoff on just the first wheel up. A log batch can
+      // reach sync() before the browser delivers the first scroll event.
+      flush(() => {
         here(el.scrollTop);
         lean(-1);
         c.setFollow(false);
       });
+    }
   };
   const onPointerDown = (e: PointerEvent) => {
     // (Only a primary press selects text; a context menu takes the release of its own.)
@@ -563,22 +558,20 @@ export function LogLines(props: { ctx: LogCtx; ref: (h: LinesHandle | undefined)
       updateSelecting();
     }
     // The scroll bar: dragging it reads.
-    if (e.target === el && e.offsetX >= el.clientWidth && following())
-      batch(() => {
-        here(el.scrollTop);
-        c.setFollow(false);
-      });
+    if (e.target === el && e.offsetX >= el.clientWidth && following()) {
+      here(el.scrollTop);
+      c.setFollow(false);
+    }
   };
   const released = () => {
     if (!pressed) return;
     pressed = false;
     // Text selected while following: the screen stays on it.
     const sel = window.getSelection();
-    if (following() && sel && !sel.isCollapsed && sel.anchorNode && el.contains(sel.anchorNode))
-      batch(() => {
-        here(el.scrollTop);
-        c.setFollow(false);
-      });
+    if (following() && sel && !sel.isCollapsed && sel.anchorNode && el.contains(sel.anchorNode)) {
+      here(el.scrollTop);
+      c.setFollow(false);
+    }
     updateSelecting();
     c.flush();
   };
@@ -590,9 +583,9 @@ export function LogLines(props: { ctx: LogCtx; ref: (h: LinesHandle | undefined)
   window.addEventListener("contextmenu", released, true);
   window.addEventListener("dragend", released, true);
   window.addEventListener("pointermove", stillPressed);
-  onMount(() => {
+  onSettled(() => {
     el.addEventListener("wheel", onWheel, { passive: false });
-    onCleanup(() => el.removeEventListener("wheel", onWheel));
+    return () => el.removeEventListener("wheel", onWheel);
   });
   onCleanup(() => {
     window.removeEventListener("pointerup", released);
@@ -683,11 +676,9 @@ export function LogLines(props: { ctx: LogCtx; ref: (h: LinesHandle | undefined)
     reveal(l) {
       const at = placeOf(l)?.top;
       if (at === undefined) return;
-      batch(() => {
-        c.setFollow(false);
-        if (at < el.scrollTop || at + LINE_H > el.scrollTop + el.clientHeight) jump(at - el.clientHeight / 3);
-        else here(el.scrollTop);
-      });
+      c.setFollow(false);
+      if (at < el.scrollTop || at + LINE_H > el.scrollTop + el.clientHeight) jump(at - el.clientHeight / 3);
+      else here(el.scrollTop);
     },
     keepVisible(l) {
       const p = placeOf(l);
@@ -706,10 +697,8 @@ export function LogLines(props: { ctx: LogCtx; ref: (h: LinesHandle | undefined)
     },
     toTop() {
       const was = el.scrollTop;
-      batch(() => {
-        c.setFollow(false);
-        jump(0);
-      });
+      c.setFollow(false);
+      jump(0);
       earlierIfTop(was);
     },
     scroller: () => el,
@@ -738,17 +727,16 @@ export function LogLines(props: { ctx: LogCtx; ref: (h: LinesHandle | undefined)
       const v = screen();
       const was = p && p.bottom > v.top && p.top < v.bottom ? p.top - el.scrollTop : null;
       const y0 = el.scrollTop;
-      batch(() => {
-        if (dir < 0) c.setFollow(false);
-        jump(el.scrollTop + dir * Math.max(LINE_H, (v.bottom - v.top) * 0.9));
-      });
+      if (dir < 0) c.setFollow(false);
+      jump(el.scrollTop + dir * Math.max(LINE_H, (v.bottom - v.top) * 0.9));
       earlierIfTop(y0);
       if (was === null) return null;
       const L = layout();
       return L.lines.length ? L.lines[indexAt(L, Math.max(0, el.scrollTop + was - headH()))] : null;
     },
     sync,
-    anchorHere: () => el && shownBox() && !following() && here(el.scrollTop),
+    // Pause captures the current viewport before pausedAt commits.
+    anchorHere: () => el && shownBox() && here(el.scrollTop),
     busyUntil: () => (pressed ? Number.POSITIVE_INFINITY : following() ? 0 : gestureUntil),
     shown: () => shownBox(),
     holdPos() {
@@ -823,9 +811,8 @@ export function LogLines(props: { ctx: LogCtx; ref: (h: LinesHandle | undefined)
   function RowText(p: { pieces: Piece[]; onValue?: (e: MouseEvent, key: string, value: FieldValue) => void }) {
     const pieces = createMemo(() => p.pieces);
     const b = createMemo(() => blocksOf(pieces()));
-    createRenderEffect(() => {
-      widthKey();
-      noteCols(b().cols);
+    createEffect(() => [widthKey(), b().cols] as const, ([, cols]) => {
+      noteCols(cols);
     });
     const long = () => b().len > WHOLE;
     // Blocks keyed by their index: those drawn stay (and a text selection in them) as more are drawn after them.
@@ -837,12 +824,9 @@ export function LogLines(props: { ctx: LogCtx; ref: (h: LinesHandle | undefined)
         // (By the column a block starts at at least: text narrower than a column a character is drawn far enough.)
         for (let k = 0; k < g.at.length && g.lo[k] < end; k++) out.push(k);
         return out;
-      },
-      [],
-      { equals: sameNumbers },
-    );
+      }, { equals: sameNumbers });
     return (
-      <span class="txt" classList={{ cut: long() && drawn().length < b().at.length }} ref={(t) => fullText.set(t, () => pieces().map((x) => x.text).join(""))}>
+      <span class={["txt", { cut: long() && drawn().length < b().at.length }]} ref={(t) => fullText.set(t, () => pieces().map((x) => x.text).join(""))}>
         <Show when={long()} fallback={<Pieces pieces={pieces()} onValue={p.onValue} />}>
           <For each={drawn()}>
             {(k) => (
@@ -857,34 +841,24 @@ export function LogLines(props: { ctx: LogCtx; ref: (h: LinesHandle | undefined)
   }
 
   // Heights of lines no longer expanded are forgotten (a line out of the rows drawn keeps its own).
-  createEffect(
-    on(
-      c.expanded,
-      (ex) => {
-        const m = measured();
-        if ([...m.keys()].every((l) => ex.has(l))) return;
-        const next = new Map<Line, number>();
-        for (const [l, h] of m) if (ex.has(l)) next.set(l, h);
-        batch(() => {
-          sync();
-          setMeasured(next);
-        });
-      },
-      { defer: true },
-    ),
-  );
+  createEffect(() => [c.expanded(), measured()] as const, ([ex, m]) => {
+    if ([...m.keys()].every((l) => ex.has(l))) return;
+    const next = new Map<Line, number>();
+    for (const [l, h] of m) if (ex.has(l)) next.set(l, h);
+    sync();
+    setMeasured(next);
+  }, { defer: true });
 
   function Entry(p: { l: Line; prev: () => Line | undefined }) {
     const l = p.l;
     const gap = () => gapBefore(l, p.prev());
     if (l.marker) {
       // (Its icon and text in the UI's font: narrower than as many columns.)
-      createRenderEffect(() => {
-        widthKey();
-        noteCols(l.text.length + 3);
+      createEffect(() => [widthKey(), l.text.length] as const, ([, length]) => {
+        noteCols(length + 3);
       });
       return (
-        <div class={`ln marker lvl-${l.lvl}`} classList={{ sel: c.selected() === l, inspan: inSpan(l), gap: !!gap() }} data-gap={gap()} onMouseDown={noShiftSelect} onClick={(e) => clickLine(l, e)}>
+        <div class={[`ln marker lvl-${l.lvl}`, { sel: c.selected() === l, inspan: inSpan(l), gap: !!gap() }]} data-gap={gap()} onMouseDown={noShiftSelect} onClick={(e) => clickLine(l, e)}>
           <Prefix l={l} />
           <span class="txt">
             <Icon name={l.lvl >= 5 ? "alert-circle" : l.text === "running again" || l.text === "started" ? "play" : "info"} size={11} />
@@ -923,22 +897,22 @@ export function LogLines(props: { ctx: LogCtx; ref: (h: LinesHandle | undefined)
             <span class={`tag lvl-${head().tag ?? 0}`}>{head().tag ? LEVEL_TAG[head().tag!] : ""}</span>
           </Show>
           <Show when={head().cells}>
-            <Index each={columns()}>
+            <For keyed={false} each={columns()}>
               {(col, k) => {
                 const cell = () => head().cells?.[k];
                 return (
-                  <span class={`cell ${cell()?.cls ?? ""}`} classList={{ num: col().num }} style={{ width: `${col().w}ch` }} title={cell()?.text ? `${col().key}: ${cell()!.text}` : col().key}>
+                  <span class={[`cell ${cell()?.cls ?? ""}`, { num: col().num }]} style={{ width: `${col().w}ch` }} title={cell()?.text ? `${col().key}: ${cell()!.text}` : col().key}>
                     {cell()?.text ?? ""}
                   </span>
                 );
               }}
-            </Index>
+            </For>
           </Show>
           <RowText pieces={head().pieces} onValue={onValue} />
         </div>
         <For each={more()}>
           {(text) => (
-            <div class={`ln cont lvl-${l.lvl}`} classList={{ sel: c.selected() === l, inspan: inSpan(l) }} onMouseDown={noShiftSelect} onClick={(e) => clickLine(l, e)}>
+            <div class={[`ln cont lvl-${l.lvl}`, { sel: c.selected() === l, inspan: inSpan(l) }]} onMouseDown={noShiftSelect} onClick={(e) => clickLine(l, e)}>
               <span class="ln-x" />
               <Prefix l={l} cont />
               <RowText pieces={textPieces(text, text.includes("\x1b"), pretty(), c.hl(), tokenUpTo())} />
@@ -965,7 +939,7 @@ export function LogLines(props: { ctx: LogCtx; ref: (h: LinesHandle | undefined)
   function Detail(p: { l: Line }) {
     const l = p.l;
     let box!: HTMLDivElement;
-    onMount(() => {
+    onSettled(() => {
       // Opened near the bottom: shown whole (when it is opened, not each time it is drawn again).
       if (c.takeOpened(l))
         requestAnimationFrame(() => {
@@ -977,13 +951,11 @@ export function LogLines(props: { ctx: LogCtx; ref: (h: LinesHandle | undefined)
         const h = box.offsetHeight;
         if (!h || measured().get(l) === h) return;
         // What is on screen stays there: a line above it that grew moves the view down with it.
-        batch(() => {
-          sync();
-          setMeasured(new Map(measured()).set(l, h));
-        });
+        sync();
+        setMeasured((prev) => new Map(prev).set(l, h));
       });
       ro.observe(box);
-      onCleanup(() => ro.disconnect());
+      return () => ro.disconnect();
     });
     const src = () => c.sources().byId[l.i];
     const s = () => c.structures.get(l);
@@ -1033,7 +1005,7 @@ export function LogLines(props: { ctx: LogCtx; ref: (h: LinesHandle | undefined)
                     <button class="btn sm ghost icon" title={`Leave out lines with ${key} = this`} onClick={() => c.addTerm(fieldTerm(key, value, true))}>
                       <Icon name="minus" size={11} />
                     </button>
-                    <button class="btn sm ghost icon" classList={{ on: pinned().includes(key) }} title={pinned().includes(key) ? `Stop showing ${key} as a column` : `Show ${key} as a column`} onClick={() => togglePinned(key)}>
+                    <button class={["btn sm ghost icon", { on: pinned().includes(key) }]} title={pinned().includes(key) ? `Stop showing ${key} as a column` : `Show ${key} as a column`} onClick={() => togglePinned(key)}>
                       <Icon name="columns" size={11} />
                     </button>
                     <button class="btn sm ghost icon" title="Copy the value" onClick={() => copyValue(key, value)}>
@@ -1095,11 +1067,10 @@ export function LogLines(props: { ctx: LogCtx; ref: (h: LinesHandle | undefined)
         </div>
       </Show>
       <div
-        class={`code logs ${wrap() ? "wrap" : "nowrap"}`}
-        classList={{ pretty: pretty() }}
+        class={[`code logs ${wrap() ? "wrap" : "nowrap"}`, { pretty: pretty() }]}
         style={{ "--text-x": `${textX()}px` }}
         ref={el}
-        tabIndex={0}
+        tabindex={0}
         onScroll={onScroll}
         onTouchMove={() => (gestureUntil = performance.now() + GESTURE_MS)}
         onKeyDown={() => (keyUntil = performance.now() + 400)}
@@ -1163,7 +1134,7 @@ export function LogLines(props: { ctx: LogCtx; ref: (h: LinesHandle | undefined)
               <span class="tag">level</span>
               <For each={columns()}>
                 {(col) => (
-                  <span class="cell" classList={{ num: col.num }} style={{ width: `${col.w}ch` }} title={`${col.key} — click to remove the column`} onClick={() => togglePinned(col.key)}>
+                  <span class={["cell", { num: col.num }]} style={{ width: `${col.w}ch` }} title={`${col.key} — click to remove the column`} onClick={() => togglePinned(col.key)}>
                     {col.key}
                   </span>
                 )}

@@ -1,4 +1,5 @@
-import { render } from "solid-js/web";
+import { flush } from "solid-js";
+import { render } from "@solidjs/web";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import type { ForwardInfo } from "../lib/backend";
 import { comboLabel } from "../lib/hotkeys";
@@ -24,7 +25,7 @@ describe("the port-forwards pane without forwards", () => {
     dispose = render(() => <ForwardsPane />, root);
     const hint = () => root.querySelector(".dock-empty span")?.textContent?.replace(/\s+/g, " ").trim();
     expect(hint()).toBe(`No port-forwards: ${comboLabel("shift+f")} on a pod, service or workload forwards one of its ports (pinned ones wait here to start again). S opens a shell in a pod.`);
-    settingsEdited({ keys: { action: { "port-forward": null, shell: "alt+s" } } }, null);
+    flush(() => settingsEdited({ keys: { action: { "port-forward": null, shell: "alt+s" } } }, null));
     expect(hint()).toBe(`No port-forwards (pinned ones wait here to start again). ${comboLabel("alt+s")} opens a shell in a pod.`);
   });
 });

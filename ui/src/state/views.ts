@@ -1,4 +1,4 @@
-import { type Accessor, batch, createEffect, createMemo, on, untrack } from "solid-js";
+import { type Accessor, createEffect, createMemo, untrack } from "solid-js";
 import { ATTENTION } from "../lib/attention";
 import { PERMISSIONS } from "../lib/permissions";
 import { errorTitle, isError, isForbidden } from "../lib/k8s";
@@ -98,16 +98,17 @@ function rememberWorkingNamespaces() {
   createEffect(() => {
     const open = namespaces();
     const clusters = selectedClusters();
-    if (!open.length || !clusters.length) {
-      done = new Set();
-      return;
-    }
+    if (!open.length || !clusters.length) return;
     nsNames.version();
     const listed = nsNames.clusters();
     const listing = new Map<string, FeedState["state"]>();
     for (const s of Object.values(nsNames.statuses)) if (s && s.ns === null) listing.set(s.c, s.state);
     const served = new Set<string>();
     for (const s of Object.values(mainView.statuses)) if (s?.state === "ready" && s.ns !== null) served.add(pair(s.c, s.ns));
+    return { open, clusters, listed, listing, served };
+  }, (snapshot) => {
+    if (!snapshot) { done = new Set(); return; }
+    const { open, clusters, listed, listing, served } = snapshot;
     const wanted = new Set<string>();
     const fresh = new Map<string, string[]>();
     for (const ns of open) {
@@ -166,7 +167,7 @@ export function initViews() {
   namespaceErrors = createMemo(() => namespaceListingErrors(Object.values(nsNames.statuses)));
 
   // Marks belong to what is on screen: other clusters or namespaces mean other rows (like `navigate`).
-  createEffect(on([selectedClusters, namespaces], () => clearMarks(), { defer: true }));
+  createEffect(() => [selectedClusters(), namespaces()] as const, () => { clearMarks(); }, { defer: true });
 
   rememberWorkingNamespaces();
 
@@ -175,11 +176,11 @@ export function initViews() {
     const want = pendingReveal();
     if (!want) return;
     const row = mainView.rows().find((r) => r.cl === want.cluster && r.n === want.name && (r.ns ?? null) === (want.namespace ?? null));
-    if (row) {
-      batch(() => {
-        openDetails(row.key, want.tab);
-        setPendingReveal(null);
-      });
-    }
+    return row && { row, want };
+  }, (match) => {
+    if (!match) return;
+    const { row, want } = match;
+    openDetails(row.key, want.tab);
+    setPendingReveal(null);
   });
 }

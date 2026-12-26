@@ -1,4 +1,6 @@
+import { flush } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { advance } from "../test/turn";
 import { Tone } from "../lib/backend";
 import { REVEAL_TIMEOUT_MS } from "./nav";
 import { fitsView, isOpenObject, OPEN_OBJECT_KEY, type OpenObject, openObjectOf, REOPEN_GRACE_MS } from "./reopen";
@@ -72,8 +74,9 @@ describe("reopening what was open", () => {
   it("opens the saved object on its tab once its row shows up", async () => {
     const nav = await start(logs);
     feed.setRows([worker]);
+    flush();
     expect(nav.detailsOpen()).toBe(false);
-    feed.setRows([worker, api]);
+    flush(() => feed.setRows([worker, api]));
     expect([nav.detailsOpen(), nav.selectedKey(), nav.detailsTab()]).toEqual([true, api.key, "logs"]);
     expect(saved()).toEqual(logs);
     // Where k10s started is no step back.
@@ -84,17 +87,19 @@ describe("reopening what was open", () => {
     vi.useFakeTimers();
     const nav = await start(logs);
     // The first list of a big table may take longer than a reveal waits.
-    vi.advanceTimersByTime(REVEAL_TIMEOUT_MS * 2);
+    advance(REVEAL_TIMEOUT_MS * 2);
     feed.setRows([worker]);
     feed.setLoading(false);
-    vi.advanceTimersByTime(REOPEN_GRACE_MS - 1);
+    advance(REOPEN_GRACE_MS - 1);
     feed.setRows([worker, api]);
+    flush();
     expect([nav.detailsOpen(), nav.selectedKey(), nav.detailsTab()]).toEqual([true, api.key, "logs"]);
   });
 
   it("keeps the saved object while waiting for it: the details are closed only because it has not shown up", async () => {
     const nav = await start(logs);
     feed.setRows([worker]);
+    flush();
     expect(nav.detailsOpen()).toBe(false);
     expect(localStorage.getItem(KEY)).toBe(JSON.stringify(logs));
   });
@@ -104,14 +109,14 @@ describe("reopening what was open", () => {
     const nav = await start(logs);
     feed.setRows([worker]);
     feed.setLoading(false);
-    vi.advanceTimersByTime(REOPEN_GRACE_MS - 1);
+    advance(REOPEN_GRACE_MS - 1);
     expect(nav.pendingReveal()).not.toBeNull();
     expect(saved()).toEqual(logs);
-    vi.advanceTimersByTime(1);
+    advance(1);
     expect(nav.pendingReveal()).toBeNull();
     // Nothing is open now.
     expect(localStorage.getItem(KEY)).toBe("null");
-    feed.setRows([worker, api]);
+    flush(() => feed.setRows([worker, api]));
     expect(nav.detailsOpen()).toBe(false);
   });
 
@@ -119,7 +124,7 @@ describe("reopening what was open", () => {
     for (const open of [{ ...logs, resource: "deployments" }, { ...logs, cluster: "prod-eu-z2" }, { ...logs, namespace: "ledger" }]) {
       const nav = await start(open);
       // Even when a row like it is listed.
-      feed.setRows([row(open.name, open.namespace, open.cluster)]);
+      flush(() => feed.setRows([row(open.name, open.namespace, open.cluster)]));
       expect([nav.resourceKey(), nav.namespaces(), nav.pendingReveal(), nav.selectedKey(), nav.detailsOpen()], JSON.stringify(open)).toEqual(["pods", ["payments"], null, null, false]);
     }
   });
@@ -128,6 +133,7 @@ describe("reopening what was open", () => {
     const node: OpenObject = { cluster: "prod-eu-z1", resource: "nodes", namespace: null, name: "node-1", tab: "yaml" };
     const nav = await start(node, { resource: "nodes" });
     feed.setRows([row("node-1")]);
+    flush();
     expect([nav.detailsOpen(), nav.selectedKey(), nav.detailsTab(), nav.namespaces()]).toEqual([true, "prod-eu-z1/node-1", "yaml", ["payments"]]);
   });
 
@@ -135,18 +141,21 @@ describe("reopening what was open", () => {
     const nav = await start(logs);
     feed.setRows([worker]);
     nav.setSelectedKey(worker.key);
+    flush();
     expect(nav.pendingReveal()).toBeNull();
     // The object showing up later takes nothing from them.
-    feed.setRows([worker, api]);
+    flush(() => feed.setRows([worker, api]));
     expect([nav.selectedKey(), nav.detailsOpen()]).toEqual([worker.key, false]);
   });
 
   it("is cancelled by going to another view", async () => {
     const nav = await start(logs);
     nav.navigate("deployments");
+    flush();
     expect(nav.pendingReveal()).toBeNull();
     nav.goBack();
     feed.setRows([api]);
+    flush();
     expect(nav.detailsOpen()).toBe(false);
   });
 
@@ -156,6 +165,7 @@ describe("reopening what was open", () => {
       localStorage.setItem(KEY, raw);
       const nav = await start();
       feed.setRows([api]);
+      flush();
       expect([nav.pendingReveal(), nav.detailsOpen()], raw).toEqual([null, false]);
     }
   });
@@ -166,12 +176,13 @@ describe("saving what is open", () => {
     const nav = await start();
     feed.setRows([api, worker]);
     nav.openDetails(worker.key);
+    flush();
     expect(saved()).toEqual({ ...logs, name: worker.n, tab: "overview" });
     nav.setDetailsTab("logs");
     // ↓ with the details open: the next row's.
-    nav.setSelectedKey(api.key);
+    flush(() => nav.setSelectedKey(api.key));
     expect(saved()).toEqual(logs);
-    nav.closeDetails();
+    flush(() => nav.closeDetails());
     expect(localStorage.getItem(KEY)).toBe("null");
   });
 
@@ -179,11 +190,13 @@ describe("saving what is open", () => {
     const nav = await start();
     feed.setRows([api]);
     nav.openDetails(api.key, "logs");
+    flush();
     // Other namespaces, a reconnect: every row goes, and comes back from new lists.
     feed.setRows([]);
     nav.setDetailsTab("events");
+    flush();
     expect(saved()).toEqual(logs);
-    feed.setRows([api]);
+    flush(() => feed.setRows([api]));
     expect(saved()).toEqual({ ...logs, tab: "events" });
   });
 });

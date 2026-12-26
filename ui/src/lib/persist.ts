@@ -170,10 +170,15 @@ export function save(key: string, value: unknown, doc: PrefsDoc = "state") {
 const followers = new Map<string, (value: unknown) => void>();
 
 function kept<T>(doc: PrefsDoc, key: string, fallback: T, valid: Check<T>): Signal<T> {
-  const [get, set] = createSignal<T>(load(key, fallback, valid, doc));
+  const [get, set] = createSignal<T>(load(key, fallback, valid, doc) as Exclude<T, Function>);
   const setAndSave = ((v: T | ((prev: T) => T)) => {
-    const prev = get();
-    const next = set(v as never);
+    // Several writes can share a flush. Compare with the previous staged
+    // value, including a drag that returns to its original width.
+    let prev!: T;
+    const next = set((current) => {
+      prev = current;
+      return typeof v === "function" ? (v as (value: T) => T)(current) : v;
+    });
     // A drag sets the same width again and again: nothing new to keep.
     if (!Object.is(next, prev)) save(key, next, doc);
     return next;

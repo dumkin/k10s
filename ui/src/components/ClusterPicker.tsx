@@ -1,4 +1,4 @@
-import { createEffect, createMemo, createSignal, For, Match, on, Show, Switch, untrack } from "solid-js";
+import { createEffect, createMemo, createSignal, For, Match, Show, Switch, untrack } from "solid-js";
 import type { ContextInfo } from "../lib/backend";
 import { assignColors, type ClusterFamily, zonesOf } from "../lib/clusters";
 import { type FuzzyMatch, rank } from "../lib/fuzzy";
@@ -60,16 +60,16 @@ export function ClusterPicker(props: { anchor: HTMLElement | undefined; onClose:
   const nav = createListNav(() => items().length, () => list);
   // A new query starts at the top. Otherwise the highlight stays on its row when rows come or go around it (a set
   // saved or deleted, the kubeconfig read again): ↵ must not toggle the cluster that moved into its place.
-  createEffect(
-    on([query, items], ([q, now], prev) => {
-      if (!prev) return;
-      const [before, was] = prev;
-      if (q !== before) return nav.reset();
-      const at = was[nav.index()];
+  createEffect(() => [query(), items()] as const, ([q, now], prev) => {
+    if (!prev) return;
+    const [before, was] = prev;
+    if (q !== before) return nav.reset();
+    nav.setIndex((index) => {
+      const at = was[index];
       const i = at ? now.findIndex((it) => itemKey(it) === itemKey(at)) : -1;
-      if (i >= 0) nav.setIndex(i);
-    }),
-  );
+      return i >= 0 ? i : index;
+    });
+  });
 
   const selected = createMemo(() => new Set(selectedClusters()));
   const colors = createMemo(() => assignColors(selectedClusters()));
@@ -149,7 +149,7 @@ export function ClusterPicker(props: { anchor: HTMLElement | undefined; onClose:
               <Switch>
                 <Match when={item.type === "set" && item}>
                   {(it) => (
-                    <button class="opt" role="option" aria-selected={nav.index() === i()} tabIndex={-1} classList={{ hl: nav.index() === i() }} onMouseDown={(e) => e.preventDefault()} onMouseMove={(e) => nav.hover(i(), e)} onClick={() => activate(it(), true)}>
+                    <button role="option" aria-selected={nav.index() === i() ? "true" : "false"} tabindex={-1} class={["opt", { hl: nav.index() === i() }]} onMouseDown={(e) => e.preventDefault()} onMouseMove={(e) => nav.hover(i(), e)} onClick={() => activate(it(), true)}>
                       <Icon name="star" size={14} style={{ color: "var(--warn)" }} />
                       <span class="ellipsis">{it().set.name}</span>
                       <span class="sub">{it().set.clusters.length} clusters</span>
@@ -173,8 +173,8 @@ export function ClusterPicker(props: { anchor: HTMLElement | undefined; onClose:
                     const members = () => it().family.members;
                     const count = () => members().filter((m) => selected().has(m)).length;
                     return (
-                      <button class="opt" role="option" aria-selected={nav.index() === i()} tabIndex={-1} classList={{ hl: nav.index() === i() }} onMouseDown={(e) => e.preventDefault()} onMouseMove={(e) => nav.hover(i(), e)} onClick={(e) => activate(it(), e.metaKey || e.ctrlKey)}>
-                        <span class="check" classList={{ on: count() === members().length }}>
+                      <button role="option" aria-selected={nav.index() === i() ? "true" : "false"} tabindex={-1} class={["opt", { hl: nav.index() === i() }]} onMouseDown={(e) => e.preventDefault()} onMouseMove={(e) => nav.hover(i(), e)} onClick={(e) => activate(it(), e.metaKey || e.ctrlKey)}>
+                        <span class={["check", { on: count() === members().length }]}>
                           <Show when={count() > 0}>
                             <Icon name={count() === members().length ? "check" : "minus"} size={11} strokeWidth={3} />
                           </Show>
@@ -205,8 +205,8 @@ export function ClusterPicker(props: { anchor: HTMLElement | undefined; onClose:
                     const on = () => selected().has(name());
                     const st = () => clusterStatus[name()];
                     return (
-                      <button class="opt" role="option" aria-selected={nav.index() === i()} tabIndex={-1} classList={{ hl: nav.index() === i() }} onMouseDown={(e) => e.preventDefault()} onMouseMove={(e) => nav.hover(i(), e)} onClick={(e) => activate(it(), e.metaKey || e.ctrlKey)}>
-                        <span class="check" classList={{ on: on() }}>
+                      <button role="option" aria-selected={nav.index() === i() ? "true" : "false"} tabindex={-1} class={["opt", { hl: nav.index() === i() }]} onMouseDown={(e) => e.preventDefault()} onMouseMove={(e) => nav.hover(i(), e)} onClick={(e) => activate(it(), e.metaKey || e.ctrlKey)}>
+                        <span class={["check", { on: on() }]}>
                           <Icon name="check" size={11} strokeWidth={3} />
                         </span>
                         <span class="swatch" style={{ background: on() ? colors().get(name()) : "transparent" }} />

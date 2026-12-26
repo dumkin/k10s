@@ -1,4 +1,6 @@
+import { flush } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { advance } from "../test/turn";
 import type { ClusterInfo, EngineEvent } from "../lib/backend";
 
 // The engine, as far as cluster connections go.
@@ -70,25 +72,25 @@ describe("startWakeDetector", () => {
   it("asks the engine to resync after sleep and when the network is back, at most every 10s", () => {
     vi.useFakeTimers();
     const stop = startWakeDetector();
-    vi.advanceTimersByTime(3_000);
+    advance(3_000);
     expect(engine.resync).not.toHaveBeenCalled();
 
     vi.setSystemTime(Date.now() + 3_600_000);
-    vi.advanceTimersByTime(1_000);
+    advance(1_000);
     expect(engine.resync).toHaveBeenCalledTimes(1);
 
     // A burst of network events right after: one resync is enough.
     window.dispatchEvent(new Event("online"));
     expect(engine.resync).toHaveBeenCalledTimes(1);
     vi.setSystemTime(Date.now() + 11_000);
-    vi.advanceTimersByTime(1_000);
+    advance(1_000);
     window.dispatchEvent(new Event("online"));
     expect(engine.resync).toHaveBeenCalledTimes(2);
 
     stop();
     window.dispatchEvent(new Event("online"));
     vi.setSystemTime(Date.now() + 3_600_000);
-    vi.advanceTimersByTime(5_000);
+    advance(5_000);
     expect(engine.resync).toHaveBeenCalledTimes(2);
   });
 });
@@ -119,8 +121,10 @@ describe("listenEngineEvents", () => {
   it("tracks reconnects the engine starts by itself (expired credentials)", () => {
     listenEngineEvents();
     engine.listeners.forEach((l) => l({ type: "cluster", context: "prod-eu-z2", state: "connecting" }));
+    flush();
     expect(clusterStatus["prod-eu-z2"]?.state).toBe("connecting");
     engine.listeners.forEach((l) => l({ type: "cluster", context: "prod-eu-z2", state: "connected", version: "v1.33.4" }));
+    flush();
     expect(clusterStatus["prod-eu-z2"]).toMatchObject({ state: "connected", version: "v1.33.4" });
   });
 });
@@ -130,7 +134,7 @@ describe("loadContexts", () => {
   const paths = ["/home/me/.kube/config"];
 
   beforeEach(() => {
-    setSelectedClustersRaw([]);
+    flush(() => setSelectedClustersRaw([]));
     engine.connect.mockImplementation(async (name: string) => info(name));
   });
 
@@ -153,19 +157,19 @@ describe("loadContexts", () => {
   });
 
   it("keeps the saved clusters that still exist, and asks again when none does", async () => {
-    setSelectedClustersRaw(["stage-eu-z1", "gone"]);
+    flush(() => setSelectedClustersRaw(["stage-eu-z1", "gone"]));
     engine.listContexts.mockResolvedValue({ contexts: [ctx("stage-eu-z1"), ctx("stage-eu-z2")], current: "stage-eu-z2", paths, found: paths });
     await loadContexts();
     expect(selectedClusters()).toEqual(["stage-eu-z1"]);
 
-    setSelectedClustersRaw(["gone"]);
+    flush(() => setSelectedClustersRaw(["gone"]));
     engine.listContexts.mockResolvedValue({ contexts: [ctx("stage-eu-z1")], current: null, paths, found: paths });
     await loadContexts();
     expect(selectedClusters()).toEqual([]);
   });
 
   it("leaves an unchanged selection as it is on a reload (marks and menus stay), and still connects it", async () => {
-    setSelectedClustersRaw(["acme-dev-z1", "acme-dev-z2"]);
+    flush(() => setSelectedClustersRaw(["acme-dev-z1", "acme-dev-z2"]));
     const before = selectedClusters();
     engine.listContexts.mockResolvedValue({ contexts: [ctx("acme-dev-z1"), ctx("acme-dev-z2"), ctx("acme-dev-z3")], current: "acme-dev-z3", paths, found: paths });
     await loadContexts();
@@ -189,7 +193,7 @@ describe("loadContexts", () => {
 
   it("shows the kubeconfig problem instead of a table only while none of the saved clusters is connected", async () => {
     // KUBECONFIG pointing elsewhere for a moment: the saved selection is kept, not wiped.
-    setSelectedClustersRaw(["dev-z7"]);
+    flush(() => setSelectedClustersRaw(["dev-z7"]));
     engine.listContexts.mockResolvedValue({ contexts: [], current: null, paths, found: [] });
     await loadContexts();
     expect(selectedClusters()).toEqual(["dev-z7"]);

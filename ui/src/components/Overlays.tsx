@@ -1,5 +1,5 @@
-import { createEffect, createMemo, createSignal, For, on, onCleanup, onMount, Show } from "solid-js";
-import { Portal } from "solid-js/web";
+import { createEffect, createMemo, createSignal, For, onSettled, Show } from "solid-js";
+import { Portal } from "@solidjs/web";
 import { bind, bindAll, comboLabel } from "../lib/hotkeys";
 import { holdInert } from "../lib/inert";
 import { focusInSidebar, modalOpen } from "../state/keyboard";
@@ -14,38 +14,36 @@ export function Toasts() {
   // just vanishes, and the ones below it slide up only once it has.
   const [shown, setShown] = createSignal<Toast[]>([]);
   const [leaving, setLeaving] = createSignal<ReadonlySet<number>>(new Set());
-  createEffect(
-    on(toasts, (now) => {
-      const ids = new Set(now.map((t) => t.id));
-      const prev = shown();
-      const gone = prev.filter((t) => !ids.has(t.id) && !leaving().has(t.id));
+  createEffect(toasts, (now, before = []) => {
+    const ids = new Set(now.map((t) => t.id));
+    const gone = before.filter((t) => !ids.has(t.id));
+    setShown((prev) => {
       const known = new Set(prev.map((t) => t.id));
-      setShown([...prev.filter((t) => ids.has(t.id) || leaving().has(t.id) || gone.includes(t)), ...now.filter((t) => !known.has(t.id))]);
-      if (!gone.length) return;
-      setLeaving((l) => new Set([...l, ...gone.map((t) => t.id)]));
-      setTimeout(() => {
-        const out = new Set(gone.map((t) => t.id));
-        setShown((list) => list.filter((t) => !out.has(t.id)));
-        setLeaving((l) => new Set([...l].filter((id) => !out.has(id))));
-      }, TOAST_LEAVE_MS);
-    }),
-  );
+      const added = now.filter((t) => !known.has(t.id));
+      return added.length ? [...prev, ...added] : prev;
+    });
+    if (!gone.length) return;
+    setLeaving((l) => new Set([...l, ...gone.map((t) => t.id)]));
+    setTimeout(() => {
+      const out = new Set(gone.map((t) => t.id));
+      setShown((list) => list.filter((t) => !out.has(t.id)));
+      setLeaving((l) => new Set([...l].filter((id) => !out.has(id))));
+    }, TOAST_LEAVE_MS);
+  });
   // Esc, when nothing else takes it (a field, the details, marks, the filter…): the newest toast goes.
-  onMount(() =>
-    onCleanup(
-      bind({
-        combo: "escape",
-        priority: -10,
-        when: () => !modalOpen() && !focusInSidebar(),
-        run: () => {
-          const list = toasts();
-          let i = list.length - 1;
-          while (i >= 0 && list[i].kind === "busy") i--;
-          if (i < 0) return false;
-          dismissToast(list[i].id);
-        },
-      }),
-    ),
+  onSettled(() =>
+    bind({
+      combo: "escape",
+      priority: -10,
+      when: () => !modalOpen() && !focusInSidebar(),
+      run: () => {
+        const list = toasts();
+        let i = list.length - 1;
+        while (i >= 0 && list[i].kind === "busy") i--;
+        if (i < 0) return false;
+        dismissToast(list[i].id);
+      },
+    }),
   );
   return (
     <Portal>
@@ -64,8 +62,7 @@ export function Toasts() {
             // Closed by its button, not by a click on the text: that has to stay selectable. Hovering keeps it on screen.
             return (
               <div
-                class={`toast ${t.kind}`}
-                classList={{ leaving: leaving().has(t.id) }}
+                class={[`toast ${t.kind}`, { leaving: leaving().has(t.id) }]}
                 role={t.kind === "error" ? "alert" : "status"}
                 onMouseEnter={() => pauseToast(t.id)}
                 onMouseLeave={() => resumeToast(t.id)}
@@ -160,16 +157,10 @@ function DialogBox(props: { req: DialogRequest }) {
     if (!e.repeat && armed()) finish(true);
   };
   // The typed confirmation appears (Force ticked): type there next. It disappears with focus in it: back to Cancel.
-  createEffect(
-    on(
-      required,
-      (now) => {
-        if (now) queueMicrotask(() => confirmEl?.focus());
-        else if (!document.activeElement || document.activeElement === document.body) cancelBtn?.focus();
-      },
-      { defer: true },
-    ),
-  );
+  createEffect(required, (now) => {
+    if (now) queueMicrotask(() => confirmEl?.focus());
+    else if (!document.activeElement || document.activeElement === document.body) cancelBtn?.focus();
+  }, { defer: true });
   /** Tab and ⇧Tab go round the dialog's own controls (also where macOS would skip buttons). */
   const cycle = (step: 1 | -1) => {
     // A group of radio buttons is one stop (its checked one), as browsers have it.
@@ -179,18 +170,11 @@ function DialogBox(props: { req: DialogRequest }) {
     const next = at < 0 ? (step > 0 ? 0 : controls.length - 1) : (at + step + controls.length) % controls.length;
     controls[next].focus();
   };
-  onMount(() => {
+  onSettled(() => {
     // Nothing behind the dialog takes focus, clicks or a screen reader's attention while it is open, and
     // focus goes back where it was when it closes (the logs, say: their keys must keep working).
     const back = document.activeElement instanceof HTMLElement && document.activeElement !== document.body ? document.activeElement : null;
     const release = holdInert();
-    onCleanup(() => {
-      release();
-      // Unless whatever the dialog's outcome did took focus elsewhere on purpose.
-      const at = document.activeElement;
-      const lost = !at || at === document.body || !at.isConnected || !!box?.contains(at);
-      if (lost && back?.isConnected) back.focus({ preventScroll: true });
-    });
     // Confirmations open on Cancel: a stray Enter or Space (the row-marking key) must not confirm them.
     // A typed confirmation can't be confirmed by a stray key either, so it opens where the typing goes.
     // Fields and choices are what the dialog asks for (they confirm nothing by themselves): typing and picking start there.
@@ -204,16 +188,22 @@ function DialogBox(props: { req: DialogRequest }) {
     // Key auto-repeat (Enter held in the palette, Space held while marking rows) must not reach the
     // dialog's buttons; a fresh press passes through.
     const swallowRepeat = (e: KeyboardEvent) => (e.repeat ? undefined : false);
-    onCleanup(
-      bindAll([
+    const unbind = bindAll([
         { combo: "escape", inInputs: true, priority: 300, run: () => finish(false) },
         { combo: "mod+enter", inInputs: true, priority: 300, run: (e) => confirmByKey(e) },
         { combo: "enter", inInputs: true, priority: 300, run: swallowRepeat },
         { combo: "space", inInputs: true, priority: 300, run: swallowRepeat },
         { combo: "tab", inInputs: true, priority: 300, run: () => cycle(1) },
         { combo: "shift+tab", inInputs: true, priority: 300, run: () => cycle(-1) },
-      ]),
-    );
+      ]);
+    return () => {
+      unbind();
+      release();
+      // Unless whatever the dialog's outcome did took focus elsewhere on purpose.
+      const at = document.activeElement;
+      const lost = !at || at === document.body || !at.isConnected || !!box?.contains(at);
+      if (lost && back?.isConnected) back.focus({ preventScroll: true });
+    };
   });
   return (
     <Portal>
@@ -274,7 +264,7 @@ function DialogBox(props: { req: DialogRequest }) {
                   type={field().type ?? "text"}
                   placeholder={field().placeholder}
                   value={input()}
-                  aria-invalid={invalid() !== null}
+                  aria-invalid={invalid() !== null ? "true" : "false"}
                   onInput={(e) => setInput(e.currentTarget.value)}
                   onKeyDown={(e) => {
                     if (e.key !== "Enter" || e.isComposing) return;
@@ -298,7 +288,7 @@ function DialogBox(props: { req: DialogRequest }) {
                 </Show>
                 <For each={c().options}>
                   {(o) => (
-                    <label class="dlg-option" classList={{ on: choice() === o.value }}>
+                    <label class={["dlg-option", { on: choice() === o.value }]}>
                       <input
                         ref={(el) => o.value === c().value && (checkedChoice = el)}
                         type="radio"
@@ -358,7 +348,7 @@ function DialogBox(props: { req: DialogRequest }) {
               // A real checkbox under the drawn one: Tab reaches it, Space ticks it, a screen reader says what it is.
               <label class="row" style={{ cursor: "default" }}>
                 <input type="checkbox" class="visually-hidden" checked={checked()} onChange={(e) => setChecked(e.currentTarget.checked)} />
-                <span class="check" classList={{ on: checked() }} aria-hidden="true">
+                <span class={["check", { on: checked() }]} aria-hidden="true">
                   <Icon name="check" size={11} strokeWidth={3} />
                 </span>
                 <span>{option().label}</span>
@@ -381,7 +371,7 @@ function DialogBox(props: { req: DialogRequest }) {
                   spellcheck={false}
                   placeholder={text()}
                   value={typed()}
-                  aria-invalid={typed().trim() !== text()}
+                  aria-invalid={typed().trim() !== text() ? "true" : "false"}
                   onInput={(e) => setTyped(e.currentTarget.value)}
                   onKeyDown={(e) => {
                     if (e.key !== "Enter" || e.isComposing) return;

@@ -1,6 +1,7 @@
-import { createRoot } from "solid-js";
-import { render } from "solid-js/web";
+import { createRoot, flush } from "solid-js";
+import { render } from "@solidjs/web";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { dispatch } from "../test/turn";
 
 // The engine, as far as connecting clusters goes (what a cluster pill does when clicked).
 const engine = vi.hoisted(() => ({ connect: vi.fn(), reconnect: vi.fn() }));
@@ -95,12 +96,12 @@ async function mount(platform: "MacIntel" | "Linux x86_64", before?: () => Promi
 
 const press = (target: EventTarget, init: KeyboardEventInit) => {
   const e = new KeyboardEvent("keydown", { bubbles: true, cancelable: true, ...init });
-  target.dispatchEvent(e);
+  dispatch(target, e);
   return e;
 };
 const mouseUp = (button: number) => {
   const e = new MouseEvent("mouseup", { button, bubbles: true, cancelable: true });
-  document.body.dispatchEvent(e);
+  dispatch(document.body, e);
   return e;
 };
 
@@ -112,8 +113,10 @@ describe.each([
     const { nav } = await mount(platform);
     nav.setFilter("pod-1");
     nav.openDetails("z1/pod-1", "logs");
+    flush();
     nav.navigate("deployments");
 
+    flush();
     expect(press(document.body, back).defaultPrevented).toBe(true);
     expect([nav.resourceKey(), nav.filter(), nav.selectedKey(), nav.detailsOpen(), nav.detailsTab()]).toEqual(["pods", "pod-1", "z1/pod-1", true, "logs"]);
     press(document.body, forward);
@@ -135,6 +138,7 @@ describe.each([
   it("does nothing while the palette, a picker or a dialog is open", async () => {
     const { nav, ui } = await mount(platform);
     nav.navigate("deployments");
+    flush();
     for (const [open, close] of [
       [() => ui.setPaletteOpen({ query: "" }), () => ui.setPaletteOpen(false)],
       [() => ui.setPickerOpen("namespaces"), () => ui.setPickerOpen(null)],
@@ -154,6 +158,7 @@ describe.each([
   it("follows the mouse back / forward buttons and keeps the page from navigating", async () => {
     const { nav } = await mount(platform);
     nav.navigate("deployments");
+    flush();
     expect(mouseUp(3).defaultPrevented).toBe(true);
     expect(nav.resourceKey()).toBe("pods");
     expect(mouseUp(4).defaultPrevented).toBe(true);
@@ -175,32 +180,36 @@ describe("going back to a row that isn't loaded yet", () => {
     Object.defineProperty(scroller, "scrollTop", { configurable: true, get: () => top, set: (v: number) => { top = v; } });
 
     nav.setSelectedKey("z1/pod-80");
+    flush();
     await Promise.resolve();
     const atRow80 = top;
     expect(atRow80).toBe(81 * 28 - 10 * 28);
 
     nav.navigate("deployments");
     feed.setRows([]);
+    flush();
     top = 0;
     nav.goBack();
+    flush();
     expect(nav.selectedKey()).toBe("z1/pod-80");
     await Promise.resolve();
     expect(top).toBe(0);
 
     // The pods feed catches up: the restored selection is scrolled into view.
-    feed.setRows(pods);
+    flush(() => feed.setRows(pods));
     await Promise.resolve();
     expect(top).toBe(atRow80);
   });
 });
 
 describe("read-only mode", () => {
-  const click = (el: Element) => el.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, detail: 1 }));
+  const click = (el: Element) => dispatch(el, new MouseEvent("click", { bubbles: true, cancelable: true, detail: 1 }));
 
   it("greys out the changes in the marks toolbar and the context menu, says read-only mode did it, and runs none of them", async () => {
     const { nav, ui } = await mount("Linux x86_64");
     ui.noteReadOnlyRefusal();
     nav.setMarked(new Set(["z1/pod-1", "z1/pod-2"]));
+    flush();
     const reason = "Delete 2 — off in read-only mode: it changes objects in the cluster. Turn read-only mode off in the status bar (it asks to confirm) to use it.";
     const tool = (title: string) => [...document.querySelectorAll<HTMLButtonElement>(".tools button")].find((b) => b.title === title)!;
     const del = tool(reason);
@@ -212,7 +221,7 @@ describe("read-only mode", () => {
 
     // Right-click on a marked row: the menu acts on the marks.
     const row = [...document.querySelectorAll(".tr")].find((r) => r.querySelector(".name")?.textContent === "pod-2")!;
-    row.querySelector(".td")!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 10, clientY: 10 }));
+    dispatch(row.querySelector(".td")!, new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 10, clientY: 10 }));
     const item = (label: string) => [...document.querySelectorAll<HTMLButtonElement>(".menu .opt")].find((b) => b.querySelector("span")?.textContent === label)!;
     const delItem = item("Delete 2…");
     // "read-only" where its key would be; the tooltip says what read-only mode turns off and why.
@@ -232,13 +241,15 @@ describe("keyboard", () => {
     const { nav } = await mount("MacIntel");
     const clusters = await import("../state/clusters");
     clusters.setSelectedClusters(["prod-eu-z1"]);
+    flush();
     nav.clearNamespaceMemory();
     nav.rememberNamespaces(["payments", "monitoring", "checkout"]);
     // In name order: opening one (the most recent now) does not move it to another key.
+    flush();
     expect(nav.namespaceKeys()).toEqual(["checkout", "monitoring", "payments"]);
     expect(key({ key: "2", code: "Digit2" }).defaultPrevented).toBe(true);
     expect(nav.namespaces()).toEqual(["monitoring"]);
-    nav.rememberNamespaces(["monitoring"]);
+    flush(() => nav.rememberNamespaces(["monitoring"]));
     expect(nav.namespaceKeys()).toEqual(["checkout", "monitoring", "payments"]);
     key({ key: "0", code: "Digit0" });
     expect(nav.namespaces()).toEqual([]);
@@ -253,7 +264,8 @@ describe("keyboard", () => {
     const table = await import("../state/table");
     clusters.setSelectedClusters(["prod-eu-z1", "prod-eu-z2"]);
     // Connected (a pill of a cluster that is not acts as clicked: it retries).
-    for (const c of ["prod-eu-z1", "prod-eu-z2"]) clusters.setClusterStatus(c, { state: "connected", version: "v1.33.4" });
+    flush();
+    for (const c of ["prod-eu-z1", "prod-eu-z2"]) clusters.setClusterStatus((draft) => { draft[c] = { state: "connected", version: "v1.33.4" }; });
     // ⌥2 types "™" on a Mac: the key counts.
     key({ key: "™", code: "Digit2", altKey: true });
     expect([...table.hiddenClusters()]).toEqual(["prod-eu-z2"]);
@@ -277,6 +289,7 @@ describe("keyboard", () => {
   it("fills the window with the details (f), whose keys then scroll them; Esc goes back one step at a time", async () => {
     const { nav } = await mount("MacIntel");
     nav.setSelectedKey("z1/pod-5");
+    flush();
     key({ key: "f", code: "KeyF" });
     expect([nav.detailsOpen(), nav.detailsFull()]).toEqual([true, true]);
     // The table is under the details: j / k are theirs, the selection stays.
@@ -296,14 +309,16 @@ describe("keyboard", () => {
     // Closing the details ends full view; nothing selected: f does nothing.
     key({ key: "f", code: "KeyF" });
     nav.closeDetails();
+    flush();
     expect(nav.detailsFull()).toBe(false);
-    nav.setSelectedKey(null);
+    flush(() => nav.setSelectedKey(null));
     expect(key({ key: "f", code: "KeyF" }).defaultPrevented).toBe(false);
   });
 
   it("leaves Enter and Space to a focused button (Tab, Full Keyboard Access), opening and marking rows otherwise", async () => {
     const { nav } = await mount("Linux x86_64");
     nav.setSelectedKey("z1/pod-5");
+    flush();
     const button = document.createElement("button");
     document.body.append(button);
     button.focus();
@@ -332,7 +347,7 @@ describe("recent filters", () => {
   const type = (text: string) => {
     input().focus();
     input().value = text;
-    input().dispatchEvent(new Event("input", { bubbles: true }));
+    dispatch(input(), new Event("input", { bubbles: true }));
   };
   const key = (init: KeyboardEventInit) => press(input(), init);
   const shown = () => [...document.querySelectorAll(".recent-menu .opt .recent-text")].map((e) => e.textContent);
@@ -341,7 +356,7 @@ describe("recent filters", () => {
   const icon = () => document.querySelector<HTMLElement>(".view-header .recent-btn")!;
   const mouse = (target: Element, type: string, init: MouseEventInit = {}) => {
     const e = new MouseEvent(type, { bubbles: true, cancelable: true, ...init });
-    target.dispatchEvent(e);
+    dispatch(target, e);
     return e;
   };
   /** Focus left the field for somewhere else in the window (`true`), or the window for another app (`false`). */
@@ -369,6 +384,7 @@ describe("recent filters", () => {
     type("pdo-1");
     leave();
     [...document.querySelectorAll<HTMLButtonElement>(".btn")].find((b) => b.textContent?.trim() === "Clear filter")!.click();
+    flush();
     expect([nav.filter(), nav.recentFilters.list()]).toEqual(["", ["payments", "pod-1"]]);
 
     // ↑: the most recent first, highlighted; ↓ goes down the menu, not to the table.
@@ -438,9 +454,10 @@ describe("recent filters", () => {
     type("pod-2");
     now += 2000;
     nav.navigate("deployments");
+    flush();
     expect(nav.recentFilters.list()).toEqual(["pod-2", "pod-1"]);
     // Editing one is not dropping it: what the field ends up with is what gets remembered.
-    nav.navigate("pods");
+    flush(() => nav.navigate("pods"));
     type("pod-2");
     now += 2000;
     type("pod-27");
@@ -467,20 +484,23 @@ describe("recent filters", () => {
     mouse(icon(), "mousedown");
     mouse(icon(), "mousedown");
     [...document.querySelectorAll<HTMLElement>(".recent-menu .pop-foot .btn")].find((b) => b.textContent === "Forget all")!.click();
+    flush();
     expect(nav.recentFilters.list()).toEqual([]);
     key({ key: "Enter", code: "Enter" });
     input().blur();
     now += 2000;
     nav.navigate("deployments");
+    flush();
     expect(nav.recentFilters.list()).toEqual([]);
     // Back to it: the filter of that view is back in the field, not in the list.
-    nav.goBack();
+    flush(() => nav.goBack());
     expect(nav.filter()).toBe("pod-3");
     now += 2000;
     nav.goForward();
+    flush();
     expect(nav.recentFilters.list()).toEqual([]);
     // Typed again, it is used again.
-    nav.goBack();
+    flush(() => nav.goBack());
     type("pod-3");
     key({ key: "Enter", code: "Enter" });
     expect(nav.recentFilters.list()).toEqual(["pod-3"]);
@@ -541,6 +561,7 @@ describe("recent filters", () => {
     expect([shown(), document.activeElement === input()]).toEqual([["payments", "pod-2", "pod-1"], true]);
     // ×: that one goes, the menu stays.
     document.querySelector<HTMLElement>(".recent-menu .opt .opt-actions .btn")!.click();
+    flush();
     expect(shown()).toEqual(["pod-2", "pod-1"]);
     // A click applies one; the second press of a double click does not reach the row now under the pointer.
     const option = [...document.querySelectorAll<HTMLElement>(".recent-menu .opt")].find((o) => o.textContent === "pod-1")!;
@@ -565,7 +586,7 @@ describe("recent filters", () => {
     type("");
     key({ key: "ArrowUp", code: "ArrowUp" });
     expect(menu()).not.toBeNull();
-    nav.navigate("deployments");
+    flush(() => nav.navigate("deployments"));
     expect(menu()).toBeNull();
     const { collectCommands } = await import("../state/commands");
     const forget = collectCommands("").find((c) => c.id === "filters:forget")!;
@@ -583,6 +604,7 @@ describe("marking rows from the keyboard", () => {
     const { nav } = await mount("Linux x86_64");
     nav.setMarked(new Set(["z1/pod-1"]));
     nav.setSelectedKey("z1/pod-5");
+    flush();
     key({ key: "J", code: "KeyJ", shiftKey: true });
     // On a Russian layout too: ⇧О is on the J key.
     key({ key: "О", code: "KeyJ", shiftKey: true });
@@ -608,6 +630,7 @@ describe("marking rows from the keyboard", () => {
     // Room for 10 rows under the header: a page is 9.
     Object.defineProperty(document.querySelector(".tscroll")!, "clientHeight", { configurable: true, value: 31 + 10 * 28 });
     nav.setSelectedKey("z1/pod-20");
+    flush();
     key({ key: "PageDown", code: "PageDown", shiftKey: true });
     expect([marks(nav).length, nav.selectedKey()]).toEqual([10, "z1/pod-29"]);
     key({ key: "End", code: "End", shiftKey: true });
@@ -622,7 +645,7 @@ describe("marking rows from the keyboard", () => {
     const { nav } = await mount("MacIntel");
     const down = (n: number, init: MouseEventInit = {}) => {
       const row = [...document.querySelectorAll(".tr")].find((r) => r.querySelector(".name")?.textContent === `pod-${n}`)!;
-      row.querySelector(".td")!.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true, button: 0, ...init }));
+      dispatch(row.querySelector(".td")!, new MouseEvent("mousedown", { bubbles: true, cancelable: true, button: 0, ...init }));
     };
     down(3);
     down(6, { shiftKey: true });
@@ -654,6 +677,7 @@ describe("the context menu", () => {
     const { nav } = await mount("Linux x86_64");
     nav.setMarked(new Set(["z1/pod-1", "z1/pod-2"]));
     nav.setSelectedKey("z1/pod-2");
+    flush();
     key({ key: "F10", code: "F10", shiftKey: true });
     await settle();
     const copy = items().find((b) => b.querySelector("span")?.textContent === "Copy 2 names")!;
@@ -675,6 +699,7 @@ describe("the context menu", () => {
   it("acts on the row it was opened on, marks elsewhere or not", async () => {
     const { nav, ui } = await mount("MacIntel");
     nav.setMarked(new Set(["z1/pod-1", "z1/pod-2"]));
+    flush();
     const row = [...document.querySelectorAll(".tr")].find((r) => r.querySelector(".name")?.textContent === "pod-7")!;
     row.querySelector(".td")!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 10, clientY: 10 }));
     await settle();
@@ -689,6 +714,7 @@ describe("the context menu", () => {
     Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: () => Promise.reject(new DOMException("The request is not allowed by the user agent or the platform in the current context.", "NotAllowedError")) } });
     const { nav, ui } = await mount("MacIntel");
     nav.setSelectedKey("z1/pod-3");
+    flush();
     key({ key: "F10", code: "F10", shiftKey: true });
     await settle();
     expect(document.querySelector(".menu")).not.toBeNull();
@@ -702,7 +728,7 @@ describe("the context menu", () => {
 
 describe("cluster pills", () => {
   const pill = (i: number) => document.querySelectorAll<HTMLButtonElement>(".cluster-pill")[i];
-  const clickPill = (i: number, init: MouseEventInit = {}) => pill(i).dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, ...init }));
+  const clickPill = (i: number, init: MouseEventInit = {}) => dispatch(pill(i), new MouseEvent("click", { bubbles: true, cancelable: true, ...init }));
   const CLUSTERS = ["prod-eu-z1", "prod-eu-z2", "prod-eu-z3"];
 
   /** Three connected clusters (the view's rows still on their way: their pills hide and show them all the same). */
@@ -711,7 +737,7 @@ describe("cluster pills", () => {
     const clusters = await import("../state/clusters");
     const table = await import("../state/table");
     clusters.setSelectedClustersRaw(CLUSTERS);
-    for (const c of CLUSTERS) clusters.setClusterStatus(c, { state: "connected", version: "v1.33.4" });
+    for (const c of CLUSTERS) clusters.setClusterStatus((draft) => { draft[c] = { state: "connected", version: "v1.33.4" }; });
     return { clusters, table };
   }
 
@@ -737,7 +763,7 @@ describe("cluster pills", () => {
     const { table } = await threeClusters("MacIntel");
     const contextMenu = (i: number, init: MouseEventInit) => {
       const e = new MouseEvent("contextmenu", { bubbles: true, cancelable: true, ...init });
-      pill(i).dispatchEvent(e);
+      dispatch(pill(i), e);
       return e;
     };
     expect(contextMenu(2, { ctrlKey: true }).defaultPrevented).toBe(true);
@@ -750,7 +776,8 @@ describe("cluster pills", () => {
     const { clusters, table } = await threeClusters("MacIntel");
     engine.connect.mockReset();
     engine.reconnect.mockReset();
-    clusters.setClusterStatus("prod-eu-z1", { state: "error", message: 'cluster "prod-eu-z1": no answer within 60s (is the cluster reachable? VPN?)' });
+    clusters.setClusterStatus((draft) => { draft["prod-eu-z1"] = { state: "error", message: 'cluster "prod-eu-z1": no answer within 60s (is the cluster reachable? VPN?)' }; });
+    flush();
     clickPill(0, { metaKey: true });
     expect([...table.hiddenClusters()]).toEqual(["prod-eu-z2", "prod-eu-z3"]);
     expect([engine.connect.mock.calls, engine.reconnect.mock.calls]).toEqual([[], []]);
@@ -762,11 +789,12 @@ describe("cluster pills", () => {
     engine.connect.mockReset().mockRejectedValue({ kind: "connect", message: "still unreachable", code: null });
     engine.reconnect.mockReset().mockRejectedValue({ kind: "connect", message: "still waiting for a login", code: null });
     clusters.setSelectedClustersRaw(["prod-eu-z1", "prod-eu-z2"]);
-    clusters.setClusterStatus("prod-eu-z1", { state: "error", message: 'cluster "prod-eu-z1": no answer within 60s (is the cluster reachable? VPN?)' });
-    clusters.setClusterStatus("prod-eu-z2", {
+    clusters.setClusterStatus((draft) => { draft["prod-eu-z1"] = { state: "error", message: 'cluster "prod-eu-z1": no answer within 60s (is the cluster reachable? VPN?)' }; });
+    clusters.setClusterStatus((draft) => { draft["prod-eu-z2"] = {
       state: "error",
       message: 'cluster "prod-eu-z2": auth plugin `kubelogin` did not finish within 90s (waiting for a login?). Run it in a terminal to see why, then reconnect',
-    });
+    }; });
+    flush();
     expect(pill(0).title).toMatch(/^prod-eu-z1: cannot connect — click to retry \(⌥1\)/);
     expect(pill(1).title).toMatch(/^prod-eu-z2: cannot connect — click to reconnect \(⌥2\)/);
     pill(0).click();
@@ -797,16 +825,18 @@ describe("keys from settings.json", () => {
   it("open the tabs and run the actions on the keys it gives them, from the moment it changes", async () => {
     const { nav, ui, edit } = await withFile();
     nav.setSelectedKey("z1/pod-5");
+    flush();
     key({ key: "y", code: "KeyY" });
     expect([nav.detailsOpen(), nav.detailsTab()]).toEqual([true, "yaml"]);
     nav.closeDetails();
 
+    flush();
     edit({ tab: { yaml: "shift+y" }, action: { "copy-name": "alt+c", delete: null } });
     expect(key({ key: "y", code: "KeyY" }).defaultPrevented).toBe(false);
     expect(nav.detailsOpen()).toBe(false);
     key({ key: "Y", code: "KeyY", shiftKey: true });
     expect([nav.detailsOpen(), nav.detailsTab()]).toEqual([true, "yaml"]);
-    nav.closeDetails();
+    flush(() => nav.closeDetails());
     expect(key({ key: "c", code: "KeyC" }).defaultPrevented).toBe(false);
     key({ key: "c", code: "KeyC", altKey: true });
     await Promise.resolve();
@@ -825,6 +855,7 @@ describe("keys from settings.json", () => {
     registerAction({ id: "probe", title: "Probe", icon: "info", shortcut: "alt+p", applies: () => true, run: (ctx) => void ran.push(ctx.rows[0].n) });
     registerDetailTab({ id: "probe", title: "Probe", icon: "info", shortcut: "alt+t", order: 99, when: () => true, component: () => null });
     nav.setSelectedKey("z1/pod-3");
+    flush();
     key({ key: "p", code: "KeyP", altKey: true });
     expect(ran).toEqual(["pod-3"]);
     key({ key: "t", code: "KeyT", altKey: true });
@@ -834,10 +865,11 @@ describe("keys from settings.json", () => {
   it("run the action of a tab's key on several marked rows, and name the keys in the marks' toolbar", async () => {
     const { nav, edit } = await withFile();
     nav.setMarked(new Set(["z1/pod-1", "z1/pod-2"]));
+    flush();
     const tool = (title: RegExp) => [...document.querySelectorAll<HTMLButtonElement>(".tools button")].find((b) => title.test(b.title));
     expect([tool(/^Copy 2 names/)?.title, tool(/^Compare 2/)?.title]).toEqual(["Copy 2 names (C)", "Compare 2 (=)"]);
 
-    edit({ tab: { compare: "alt+=" }, action: { "copy-name": "alt+c" } });
+    flush(() => edit({ tab: { compare: "alt+=" }, action: { "copy-name": "alt+c" } }));
     expect([tool(/^Copy 2 names/)?.title, tool(/^Compare 2/)?.title]).toEqual(["Copy 2 names (Alt+C)", "Compare 2 (Alt+=)"]);
     expect(key({ key: "=", code: "Equal" }).defaultPrevented).toBe(false);
     expect(nav.detailsOpen()).toBe(false);

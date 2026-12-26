@@ -1,5 +1,4 @@
-import { batch, createEffect, createSignal, onCleanup } from "solid-js";
-import { createStore, reconcile } from "solid-js/store";
+import { createEffect, createSignal, createStore, reconcile } from "solid-js";
 import { backend, type Cell, type MetricsMessage, type MetricsStatus } from "../lib/backend";
 import { registerExtraColumns } from "../registry/columns";
 import { selectedClusters } from "./clusters";
@@ -28,19 +27,26 @@ export const usageOf = (r: UIRow): Usage | undefined => usage().get(usageKey(r.c
 function onMessage(m: MetricsMessage) {
   const scope = `${m.c}|${m.ns ?? ""}`;
   if (m.t === "status") {
-    setStatuses(scope, m.state === "ok" ? undefined! : { ...m });
+    setStatuses((draft) => {
+      if (m.state === "ok") delete draft[scope];
+      else draft[scope] = { ...m };
+    });
     return;
   }
-  const next = new Map(usage());
-  for (const k of scopes.get(scope) ?? []) next.delete(k);
-  const keys: string[] = [];
-  for (const [ns, name, cpu, mem] of m.items) {
-    const k = usageKey(m.c, ns, name);
-    keys.push(k);
-    next.set(k, { cpu, mem });
-  }
-  scopes.set(scope, keys);
-  setUsage(next);
+  // Several clusters can report in the same tick. Merge into the pending
+  // map so the last delivery does not undo the preceding ones.
+  setUsage((previous) => {
+    const next = new Map(previous);
+    for (const k of scopes.get(scope) ?? []) next.delete(k);
+    const keys: string[] = [];
+    for (const [ns, name, cpu, mem] of m.items) {
+      const k = usageKey(m.c, ns, name);
+      keys.push(k);
+      next.set(k, { cpu, mem });
+    }
+    scopes.set(scope, keys);
+    return next;
+  });
 }
 
 /** Why usage is missing, per cluster (one reason each), while the table shows pods or nodes. */
@@ -59,12 +65,17 @@ export function initMetrics() {
     const clusters = selectedClusters();
     if (!kind || !clusters.length) return;
     const spec = { kind, clusters, namespaces: kind === "pods" ? namespaces() : [] } as const;
-    batch(() => {
-      setStatuses(reconcile({}));
-      if (kind === "nodes" || !spec.namespaces.length) scopes.clear();
-    });
-    const sub = backend().subscribeMetrics({ ...spec, namespaces: [...spec.namespaces] }, onMessage);
-    onCleanup(() => sub.close());
+    return spec;
+  }, (spec) => {
+    if (!spec) return;
+    setStatuses(reconcile({}));
+    if (spec.kind === "nodes" || !spec.namespaces.length) scopes.clear();
+    let active = true;
+    const sub = backend().subscribeMetrics({ ...spec, namespaces: [...spec.namespaces] }, (m) => { if (active) onMessage(m); });
+    return () => {
+      active = false;
+      sub.close();
+    };
   });
 }
 

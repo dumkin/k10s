@@ -1,4 +1,4 @@
-import { type Accessor, createEffect, createMemo, createSignal, Match, on, Show, Switch, untrack } from "solid-js";
+import { type Accessor, createEffect, createMemo, createSignal, Match, Show, Switch, untrack } from "solid-js";
 import { type FuzzyMatch, rank } from "../lib/fuzzy";
 import { comboLabel } from "../lib/hotkeys";
 import { isValidNamespace, normalizeNamespace } from "../lib/k8s";
@@ -130,7 +130,7 @@ export function NamespacePicker(props: { anchor: HTMLElement | undefined; onClos
     () => listEl,
     (i) => list?.reveal(lineOf()[i] ?? 0),
   );
-  createEffect(on(query, () => nav.reset(), { defer: true }));
+  createEffect(query, () => { nav.reset(); }, { defer: true });
 
   const selected = createMemo(() => new Set(namespaces()));
 
@@ -185,17 +185,16 @@ export function NamespacePicker(props: { anchor: HTMLElement | undefined; onClos
     const markNotListed = () => !!ns()?.notListed && ns()?.group !== NOT_LISTED;
     return (
       <button
-        class="opt"
         role="option"
-        aria-selected={nav.index() === i()}
+        aria-selected={nav.index() === i() ? "true" : "false"}
         // The search field keeps the keyboard: rows are picked with ↑ ↓ and ↵ there (or clicked).
-        tabIndex={-1}
-        classList={{ hl: nav.index() === i() }}
+        tabindex={-1}
+        class={["opt", { hl: nav.index() === i() }]}
         onMouseDown={(e) => e.preventDefault()}
         onMouseMove={(e) => nav.hover(i(), e)}
         onClick={(e) => activate(item(), isAll() || e.metaKey || e.ctrlKey)}
       >
-        <span class="check" classList={{ on: isAll() ? namespaces().length === 0 : selected().has(name()) }}>
+        <span class={["check", { on: isAll() ? namespaces().length === 0 : selected().has(name()) }]}>
           <Icon name="check" size={11} strokeWidth={3} />
         </span>
         <Switch fallback={<Icon name="namespace" size={14} style={{ color: "var(--text-3)" }} />}>

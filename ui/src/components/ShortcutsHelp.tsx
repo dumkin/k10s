@@ -1,5 +1,5 @@
-import { createMemo, createSignal, For, onCleanup, onMount, Show } from "solid-js";
-import { Portal } from "solid-js/web";
+import { createMemo, createSignal, For, onSettled, Show } from "solid-js";
+import { Portal } from "@solidjs/web";
 import { bind, comboLabel } from "../lib/hotkeys";
 import { holdInert, restoreFocus } from "../lib/inert";
 import { type KeyId, keysOf } from "../lib/keymap";
@@ -195,14 +195,19 @@ function Sheet() {
     if (!words.length) return SHORTCUTS;
     return SHORTCUTS.map((g) => ({ ...g, rows: g.rows.filter((r) => words.every((w) => haystack(r).includes(w) || g.title.toLowerCase().includes(w))) })).filter((g) => g.rows.length);
   });
-  onMount(() => {
+  onSettled(() => {
     // Esc clears what is typed first, then closes.
-    onCleanup(bind({ combo: "escape", inInputs: true, priority: 200, run: () => void (query() ? setQuery("") : close()) }));
+    const unbind = bind({ combo: "escape", inInputs: true, priority: 200, run: () => void (query() ? setQuery("") : close()) });
     // Modal: focus stays in the sheet; the arrows, PgUp / PgDn and Space scroll it, typing searches it. Closed, it
     // gives the keyboard back to what had it (the logs, say: their keys must keep working).
-    onCleanup(holdInert());
-    onCleanup(restoreFocus());
+    const release = holdInert();
+    const restore = restoreFocus();
     body.focus({ preventScroll: true });
+    return () => {
+      restore();
+      release();
+      unbind();
+    };
   });
   /** A letter typed while the list has the keyboard starts a search. */
   const onBodyKey = (e: KeyboardEvent) => {
@@ -240,7 +245,7 @@ function Sheet() {
             <Icon name="x" size={15} />
           </button>
         </div>
-        <div class="hs-body" ref={body} tabIndex={0} aria-label="Shortcuts" onKeyDown={onBodyKey}>
+        <div class="hs-body" ref={body} tabindex={0} aria-label="Shortcuts" onKeyDown={onBodyKey}>
           <div class="hs-cols">
             <For each={groups()} fallback={<div class="hs-none">No shortcut matches “{query().trim()}”</div>}>
               {(group) => (

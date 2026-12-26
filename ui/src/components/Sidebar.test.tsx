@@ -1,6 +1,7 @@
-import { createRoot } from "solid-js";
-import { render } from "solid-js/web";
+import { createRoot, flush } from "solid-js";
+import { render } from "@solidjs/web";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { dispatch } from "../test/turn";
 import type { UIRow } from "../state/view";
 
 // The main table's feed, for the row count next to the resource shown.
@@ -48,7 +49,7 @@ async function mount() {
 
 const cmd = (n: number, target: EventTarget = document.body) => {
   const e = new KeyboardEvent("keydown", { key: String(n), code: `Digit${n}`, metaKey: true, bubbles: true, cancelable: true });
-  target.dispatchEvent(e);
+  dispatch(target, e);
   return e;
 };
 const hints = () => [...document.querySelectorAll<HTMLElement>(".sb-item[data-hint]")].map((b) => `${b.dataset.hint} ${b.querySelector(".ellipsis")?.textContent}`);
@@ -72,6 +73,7 @@ describe("sidebar quick keys", () => {
 
     // A section folded: its items are not shown, and the numbers go to the next ones.
     [...document.querySelectorAll<HTMLButtonElement>(".sb-head")].find((h) => h.textContent?.includes("Cluster"))!.click();
+    flush();
     expect(hints().slice(0, 2)).toEqual(["mod+1 Needs attention", "mod+2 Pods"]);
     cmd(2);
     expect(nav.resourceKey()).toBe("pods");
@@ -84,13 +86,13 @@ describe("sidebar quick keys", () => {
     const input = document.querySelector<HTMLInputElement>(".sb-filter input")!;
     input.focus();
     input.value = "set";
-    input.dispatchEvent(new InputEvent("input", { bubbles: true }));
+    dispatch(input, new InputEvent("input", { bubbles: true }));
     expect(hints()).toEqual(["mod+1 StatefulSets", "mod+2 DaemonSets", "mod+3 ReplicaSets"]);
     // Works from the field too.
     cmd(2, input);
     expect(nav.resourceKey()).toBe("daemonsets.apps");
     expect(cmd(4, input).defaultPrevented).toBe(false);
-    input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+    dispatch(input, new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
     expect([nav.resourceKey(), input.value, document.activeElement === input]).toEqual(["statefulsets.apps", "", false]);
   });
 
@@ -100,7 +102,7 @@ describe("sidebar quick keys", () => {
     input.focus();
     input.value = "pod";
     input.dispatchEvent(new InputEvent("input", { bubbles: true }));
-    const esc = () => input.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    const esc = () => dispatch(input, new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
     esc();
     expect([input.value, document.activeElement === input]).toEqual(["", true]);
     esc();
@@ -114,16 +116,17 @@ describe("sidebar edge", () => {
     const { ui } = await mount();
     const edge = document.querySelector<HTMLElement>(".sidebar .resizer")!;
     const drag = (x: number) => {
-      window.dispatchEvent(new MouseEvent("mousemove", { clientX: x, buttons: 1 }));
+      dispatch(window, new MouseEvent("mousemove", { clientX: x, buttons: 1 }));
       vi.advanceTimersToNextFrame();
+      flush();
       return [ui.sidebarWidth(), edge.style.left];
     };
     // Taken 2px right of the sidebar's 228: no jump to the pointer, the width follows its moves.
-    edge.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true, clientX: 230 }));
+    dispatch(edge, new MouseEvent("mousedown", { bubbles: true, cancelable: true, clientX: 230 }));
     expect(drag(232)).toEqual([230, "226px"]);
     expect(drag(1000)).toEqual([420, "416px"]);
     expect(drag(0)).toEqual([180, "176px"]);
-    window.dispatchEvent(new MouseEvent("mouseup"));
+    dispatch(window, new MouseEvent("mouseup"));
     expect([ui.sidebarWidth(), edge.classList.contains("dragging")]).toEqual([180, false]);
   });
 });

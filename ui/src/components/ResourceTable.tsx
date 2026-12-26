@@ -1,4 +1,4 @@
-import { type Accessor, batch, createEffect, createMemo, createSignal, For, Index, Match, on, onCleanup, onMount, Show, type Signal, Switch, untrack } from "solid-js";
+import { type Accessor, createEffect, createMemo, createSignal, For, Match, onSettled, Show, type Signal, Switch, untrack } from "solid-js";
 import { isTyping } from "../lib/hotkeys";
 import { errorTitle, isAuthFailure, isAuthFailureMessage, isError, isForbidden, isValidNamespace, normalizeNamespace } from "../lib/k8s";
 import { splitterDrag } from "../lib/splitter";
@@ -77,10 +77,9 @@ export function ResourceTable(props: {
     else if (top + ROW_H > scroller.scrollTop + viewH) scroller.scrollTop = top + ROW_H - viewH;
   };
 
-  onMount(() => {
+  onSettled(() => {
     const ro = new ResizeObserver(() => setViewport(scroller.clientHeight));
     ro.observe(scroller);
-    onCleanup(() => ro.disconnect());
     props.ref?.({ scrollToIndex, pageSize: () => Math.max(1, Math.floor((scroller.clientHeight - HEAD_H) / ROW_H) - 1) });
     // The keys say when ⌥ goes down and up, and so does the mouse over the rows (⌥ pressed while another window had
     // the keyboard, a keyup that never came). Leaving the window (⌘-Tab), no keyup comes at all.
@@ -90,35 +89,33 @@ export function ResourceTable(props: {
     window.addEventListener("keyup", copyKey, { capture: true });
     window.addEventListener("blur", release);
     document.addEventListener("visibilitychange", onVisibility);
-    onCleanup(() => {
+    return () => {
       window.removeEventListener("keydown", copyKey, { capture: true });
       window.removeEventListener("keyup", copyKey, { capture: true });
       window.removeEventListener("blur", release);
       document.removeEventListener("visibilitychange", onVisibility);
-    });
+      ro.disconnect();
+    };
   });
 
   // Keep the selected row visible when it changes (keyboard navigation, reveal, back…). A row that
   // isn't loaded yet (going back to another resource) is scrolled to once it shows up.
   let scrollPending: { key: string; until: number } | null = null;
-  createEffect(
-    on(selectedKey, (key) => {
-      scrollPending = null;
-      if (!key) return;
-      const i = untrack(() => props.model.indexOf(key));
-      if (i !== undefined) queueMicrotask(() => scrollToIndex(i));
-      else scrollPending = { key, until: Date.now() + REVEAL_TIMEOUT_MS };
-    }),
-  );
-  createEffect(
-    on(rows, () => {
-      if (!scrollPending) return;
-      const i = props.model.indexOf(scrollPending.key);
-      if (i === undefined && Date.now() < scrollPending.until) return;
-      scrollPending = null;
-      if (i !== undefined) queueMicrotask(() => scrollToIndex(i));
-    }),
-  );
+  createEffect(selectedKey, (key) => {
+    scrollPending = null;
+    if (!key) return;
+    const i = untrack(() => props.model.indexOf(key));
+    if (i !== undefined) queueMicrotask(() => scrollToIndex(i));
+    else scrollPending = { key, until: Date.now() + REVEAL_TIMEOUT_MS };
+  });
+  createEffect(rows, (visible) => {
+    if (!scrollPending) return;
+    const { key, until } = scrollPending;
+    const i = visible.findIndex((r) => r.key === key);
+    if (i < 0 && Date.now() < until) return;
+    scrollPending = null;
+    if (i >= 0) queueMicrotask(() => scrollToIndex(i));
+  });
 
   const indexFromEvent = (e: MouseEvent): number | undefined => {
     const el = (e.target as HTMLElement).closest<HTMLElement>("[data-i]");
@@ -173,11 +170,11 @@ export function ResourceTable(props: {
   };
 
   return (
-    <div class="table" classList={{ "copy-cells": copyHeld() }}>
+    <div class={["table", { "copy-cells": copyHeld() }]}>
       <div
         class="tscroll"
         ref={scroller}
-        tabIndex={-1}
+        tabindex={-1}
         role="grid"
         aria-label={props.title}
         aria-rowcount={total() + 1}
@@ -191,10 +188,9 @@ export function ResourceTable(props: {
           <For each={cols()}>
             {(c) => (
               <div
-                class="th"
                 role="columnheader"
                 aria-sort={sort().col === c.id ? (sort().desc ? "descending" : "ascending") : "none"}
-                classList={{ sorted: sort().col === c.id, r: c.align === "right" }}
+                class={["th", { sorted: sort().col === c.id, r: c.align === "right" }]}
                 onClick={() => toggleSort(c.id)}
                 title={c.description ?? c.title}
               >
@@ -227,7 +223,7 @@ export function ResourceTable(props: {
           }}
         >
           <div class="rows" style={{ transform: `translateY(${start() * ROW_H}px)` }}>
-            <Index each={windowRows()}>{(row, i) => <RowView row={row} index={() => start() + i} cols={cols} />}</Index>
+            <For keyed={false} each={windowRows()}>{(row, i) => <RowView row={row} index={() => start() + i} cols={cols} />}</For>
           </div>
         </div>
       </div>
@@ -282,12 +278,11 @@ function ColumnNotices(p: { feed: ViewFeed }) {
 function RowView(p: { row: Accessor<UIRow>; index: Accessor<number>; cols: Accessor<TableColumn[]> }) {
   return (
     <div
-      class="tr"
       role="row"
       aria-rowindex={p.index() + 2}
-      aria-selected={selectedKey() === p.row().key || marked().has(p.row().key)}
+      aria-selected={selectedKey() === p.row().key || marked().has(p.row().key) ? "true" : "false"}
       data-i={p.index()}
-      classList={{ sel: selectedKey() === p.row().key, mark: marked().has(p.row().key), terminating: !!p.row().x }}
+      class={["tr", { sel: selectedKey() === p.row().key, mark: marked().has(p.row().key), terminating: !!p.row().x }]}
     >
       <div class="td c-status" role="gridcell">
         <span class={`dot tone-${p.row().s}`} />
@@ -315,7 +310,7 @@ function CellView(p: { col: TableColumn; row: Accessor<UIRow> }) {
       );
     case "namespace":
       return (
-        <div class="td ns" role="gridcell" data-col={id} classList={{ "empty-cell": !text() }}>
+        <div role="gridcell" data-col={id} class={["td ns", { "empty-cell": !text() }]}>
           {text()}
         </div>
       );
@@ -331,7 +326,7 @@ function CellView(p: { col: TableColumn; row: Accessor<UIRow> }) {
     case "age":
       // Empty only without a creation time: whether it is doesn't follow the clock (one reading a tick, the text's).
       return (
-        <div class="td r faint-cell" role="gridcell" data-col={id} classList={{ "empty-cell": !p.row().t }}>
+        <div role="gridcell" data-col={id} class={["td r faint-cell", { "empty-cell": !p.row().t }]}>
           {text()}
         </div>
       );
@@ -342,7 +337,7 @@ function CellView(p: { col: TableColumn; row: Accessor<UIRow> }) {
   const tone = () => def.tone?.(cell(), t());
   if (def.dot) {
     return (
-      <div class="td st" role="gridcell" data-col={id} classList={{ "empty-cell": !text() }} title={text()}>
+      <div role="gridcell" data-col={id} class={["td st", { "empty-cell": !text() }]} title={text()}>
         <Show when={text()}>
           <span class={`dot tone-${tone() ?? 0}`} />
           <span class={`ellipsis ${tone() === 2 || tone() === 3 || tone() === 4 ? `tone-${tone()}` : ""}`}>{text()}</span>
@@ -354,8 +349,7 @@ function CellView(p: { col: TableColumn; row: Accessor<UIRow> }) {
     <div
       role="gridcell"
       data-col={id}
-      class={`td ${c.align === "right" ? "r" : ""} ${tone() !== undefined ? `tone-${tone()}` : ""}`}
-      classList={{ "empty-cell": text() === "" }}
+      class={[`td ${c.align === "right" ? "r" : ""} ${tone() !== undefined ? `tone-${tone()}` : ""}`, { "empty-cell": text() === "" }]}
       title={def.title ? def.title(cell()) : c.kind === "text" || c.kind === "labels" ? text() : undefined}
     >
       {text()}
@@ -396,18 +390,13 @@ function TableOverlay(p: { feed: ViewFeed; model: TableModel; title: string }) {
   const draft = createSignal("");
   // Avoid flashing the empty state during sub-100ms switches.
   const [settled, setSettled] = createSignal(false);
-  createEffect(
-    on(
-      () => p.feed.loading(),
-      (loading) => {
-        if (loading) {
-          setSettled(false);
-          const t = setTimeout(() => setSettled(true), 120);
-          onCleanup(() => clearTimeout(t));
-        } else setSettled(true);
-      },
-    ),
-  );
+  createEffect(() => p.feed.loading(), (loading) => {
+    if (loading) {
+      setSettled(false);
+      const t = setTimeout(() => setSettled(true), 120);
+      return () => clearTimeout(t);
+    } else setSettled(true);
+  });
 
   return (
     <Show when={empty() && settled()}>
@@ -461,7 +450,7 @@ function TableOverlay(p: { feed: ViewFeed; model: TableModel; title: string }) {
               <Icon name="filter" size={22} />
             </span>
             <h3>No matches for “{filter()}”</h3>
-            <button class="btn" onClick={() => batch(() => replaceFilter(""))}>
+            <button class="btn" onClick={() => replaceFilter("")}>
               Clear filter
             </button>
           </Match>

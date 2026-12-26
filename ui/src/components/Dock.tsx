@@ -1,4 +1,5 @@
-import { createEffect, createSignal, For, type JSX, lazy, Match, on, onCleanup, onMount, Show, Suspense, Switch } from "solid-js";
+import { createEffect, createSignal, For, lazy, Match, onSettled, Show, Loading, Switch } from "solid-js";
+import { type JSX } from "@solidjs/web";
 import { bindAll, isMac, keyLabel, withKeys } from "../lib/hotkeys";
 import { type SplitterSpec, splitterDrag, splitterKeyDown } from "../lib/splitter";
 import { clusterColor, selectedClusters, shortName } from "../state/clusters";
@@ -30,7 +31,7 @@ export interface DockPane {
 const [panes, setPanes] = createSignal<DockPane[]>([]);
 
 export function registerDockPane(pane: DockPane) {
-  setPanes([...panes().filter((p) => p.id !== pane.id), pane]);
+  setPanes((current) => [...current.filter((p) => p.id !== pane.id), pane]);
 }
 
 /**
@@ -69,11 +70,10 @@ export function Dock() {
     queueMicrotask(() => section.querySelector<HTMLElement>(".dock-tab.on")?.focus());
   };
 
-  onMount(() => {
+  onSettled(() => {
     // The height it really got (capped by CSS in a small window; 0 while hidden).
     const sized = new ResizeObserver(() => setDockSpace(section.offsetHeight));
     sized.observe(section);
-    onCleanup(() => sized.disconnect());
     // ⌘J: show the dock (its terminal gets the keyboard), take the keyboard to it when it shows already, hide it
     // when it has the keyboard. Off macOS ⌃J is a terminal's own key: there ⌃⇧J works from inside a terminal too.
     const toggle = () => {
@@ -84,16 +84,18 @@ export function Dock() {
         (document.activeElement as HTMLElement | null)?.blur();
       }
     };
-    onCleanup(
-      bindAll([
+    const unbind = bindAll([
         { id: "dock.toggle", inInputs: true, inTerminal: isMac, priority: 50, run: toggle },
         { id: "dock.toggle-from-terminal", inInputs: true, inTerminal: true, priority: 50, run: toggle },
-      ]),
-    );
+      ]);
+    return () => {
+      unbind();
+      sized.disconnect();
+    };
   });
 
   return (
-    <section ref={section} class="dock" classList={{ hidden: !dockOpen() }} style={{ height: `${dockHeight()}px` }} aria-label="Terminals">
+    <section ref={section} class={["dock", { hidden: !dockOpen() }]} style={{ height: `${dockHeight()}px` }} aria-label="Terminals">
       <div
         class="dock-resizer"
         role="separator"
@@ -102,7 +104,7 @@ export function Dock() {
         aria-valuenow={dockHeight()}
         aria-valuemin={DOCK_MIN}
         aria-valuemax={maxHeight()}
-        tabIndex={0}
+        tabindex={0}
         data-own-arrows
         onPointerDown={splitterDrag(edge)}
         onKeyDown={resizeKeys}
@@ -111,11 +113,10 @@ export function Dock() {
         <For each={panes()}>
           {(p) => (
             <button
-              class="dock-tab"
               role="tab"
-              classList={{ on: dockTab() === p.id }}
-              aria-selected={dockTab() === p.id}
-              tabIndex={dockTab() === p.id ? 0 : -1}
+              class={["dock-tab", { on: dockTab() === p.id }]}
+              aria-selected={dockTab() === p.id ? "true" : "false"}
+              tabindex={dockTab() === p.id ? 0 : -1}
               onClick={() => setDockTab(p.id)}
             >
               <Icon name={p.icon} size={12} />
@@ -135,13 +136,13 @@ export function Dock() {
       <div class="dock-body">
         <For each={termTabs()}>
           {(tab) => (
-            <div class="dock-pane" classList={{ on: dockTab() === tab.id }}>
+            <div class={["dock-pane", { on: dockTab() === tab.id }]}>
               {tab.target.kind === "logs" ? (
                 <DockLogs id={tab.id} spec={tab.target.spec} />
               ) : (
-                <Suspense>
+                <Loading>
                   <TerminalView tab={tab} visible={dockOpen() && dockTab() === tab.id} />
-                </Suspense>
+                </Loading>
               )}
             </div>
           )}
@@ -191,7 +192,7 @@ function clusterLabels(): boolean {
 function TermTabButton(props: { tab: TermTab }) {
   let button!: HTMLButtonElement;
   // The tab shown is scrolled into view (a new one opens at the end of a strip that may overflow).
-  createEffect(on(dockTab, (t) => t === props.tab.id && requestAnimationFrame(() => button?.scrollIntoView({ block: "nearest", inline: "nearest" }))));
+  createEffect(dockTab, (t) => { t === props.tab.id && requestAnimationFrame(() => button?.scrollIntoView({ block: "nearest", inline: "nearest" })); });
   const status = () => termStatus[props.tab.id];
   const cluster = () => termCluster(props.tab);
   const title = () => termTitle(props.tab, status());
@@ -206,11 +207,10 @@ function TermTabButton(props: { tab: TermTab }) {
   return (
     <button
       ref={button}
-      class="dock-tab"
       role="tab"
-      classList={{ on: dockTab() === props.tab.id, ended: status()?.state === "ended" }}
-      aria-selected={dockTab() === props.tab.id}
-      tabIndex={dockTab() === props.tab.id ? 0 : -1}
+      class={["dock-tab", { on: dockTab() === props.tab.id, ended: status()?.state === "ended" }]}
+      aria-selected={dockTab() === props.tab.id ? "true" : "false"}
+      tabindex={dockTab() === props.tab.id ? 0 : -1}
       title={`${tooltip()}\n⌫ or middle click: close`}
       onClick={() => setDockTab(props.tab.id)}
       onAuxClick={(e) => e.button === 1 && closeTerminal(props.tab.id)}

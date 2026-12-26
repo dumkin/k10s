@@ -55,7 +55,7 @@ export const [tail, setTail] = setting("logs.tail", 1000, (v): v is number => TA
 export const [since, setSince] = setting("logs.since", 0, (v): v is number => isNumber(v) && (v === 0 || SINCES.includes(v)));
 
 export function togglePinned(key: string) {
-  setPinned(pinned().includes(key) ? pinned().filter((k) => k !== key) : [...pinned(), key]);
+  setPinned((keys) => keys.includes(key) ? keys.filter((k) => k !== key) : [...keys, key]);
 }
 
 /** Text of the structured lines kept parsed at most. */

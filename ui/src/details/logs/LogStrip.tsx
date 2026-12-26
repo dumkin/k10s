@@ -1,4 +1,4 @@
-import { batch, createEffect, createMemo, createSignal, For, onCleanup, onMount, Show } from "solid-js";
+import { createEffect, createMemo, createSignal, flush, For, onCleanup, onSettled, Show } from "solid-js";
 import { Icon } from "../../components/Icon";
 import { trackDrag } from "../../lib/drag";
 import { count } from "../../lib/format";
@@ -60,13 +60,13 @@ export function LogStrip(props: { ctx: LogCtx }) {
   });
   // The stream the lines are of: another one once the view is cleared or starts over — the histogram starts afresh.
   let streamLines: Line[] | undefined;
-  const stream = createMemo<number>((n) => {
+  const stream = createMemo<number>((n = 0) => {
     c.version();
     const lines = c.buffer().lines;
     if (lines === streamLines) return n;
     streamLines = lines;
     return n + 1;
-  }, 0);
+  });
   const memory: StepMemory = { stream: 0, step: null };
 
   const rate = c.rate;
@@ -91,7 +91,7 @@ export function LogStrip(props: { ctx: LogCtx }) {
       <div class="lstrip-head">
         <For each={LEVELS.filter((l) => counts()[l] > 0)}>
           {(l) => (
-            <button class="lchip" classList={{ off: c.levels().has(l) }} style={{ "--c": `var(${l === Level.Error || l === Level.Warn ? BAR_VAR[l] : l === Level.Info ? "--info-dot" : LEVEL_VAR[l]})` }} title={`${c.levels().has(l) ? "Show" : "Hide"} ${plural(l, 2)} — ⇧-click: only ${plural(l, 2)}`} onClick={(e) => toggleLevel(l, e)}>
+            <button class={["lchip", { off: c.levels().has(l) }]} style={{ "--c": `var(${l === Level.Error || l === Level.Warn ? BAR_VAR[l] : l === Level.Info ? "--info-dot" : LEVEL_VAR[l]})` }} title={`${c.levels().has(l) ? "Show" : "Hide"} ${plural(l, 2)} — ⇧-click: only ${plural(l, 2)}`} onClick={(e) => toggleLevel(l, e)}>
               <span class="lchip-dot" />
               {count(counts()[l])} {plural(l, counts()[l])}
             </button>
@@ -133,8 +133,7 @@ export function LogStrip(props: { ctx: LogCtx }) {
           </Show>
         </span>
         <button
-          class="btn sm ghost icon"
-          classList={{ on: histogramOpen() && c.roomy() }}
+          class={["btn sm ghost icon", { on: histogramOpen() && c.roomy() }]}
           title={!c.roomy() ? "The histogram shows when there is more room" : withKeys(histogramOpen() ? "Hide the histogram" : "Show the histogram of lines over time", "logs.histogram")}
           onClick={() => setHistogramOpen(!histogramOpen())}
         >
@@ -168,30 +167,30 @@ function Bars(props: { ctx: LogCtx; lines: () => Line[]; stream: number; memory:
   const [w, setW] = createSignal(0);
   /** …and its left edge in the window: read as it is laid out, entered or pressed, not on every move of the pointer. */
   let left = 0;
-  onMount(() => {
+  onSettled(() => {
     const ro = new ResizeObserver(() => {
       // (Not laid out, 0 wide: the bars stay as they were.)
       if (box.clientWidth > 0) setW(box.clientWidth);
       left = box.getBoundingClientRect().left;
     });
     ro.observe(box);
-    onCleanup(() => ro.disconnect());
+    return () => ro.disconnect();
   });
   const bars = () => Math.max(1, Math.floor(w() / BAR));
 
   // As lines come (not only those the filters let through), and when the filters or a pause change what is shown.
-  const timeline = createMemo(() => (c.version(), c.buffer().extent(c.withKept(), c.pausedAt())), null, {
+  const timeline = createMemo(() => (c.version(), c.buffer().extent(c.withKept(), c.pausedAt())), {
     equals: (a, b) => a === b || (!!a && !!b && a[0] === b[0] && a[1] === b[1]),
   });
   const off = createMemo(() => offsetAt(timeline()?.[1] ?? Date.now(), utc()));
   /** The step the lines call for, as of the one before. */
-  const free = createMemo<number | null>((prev) => {
+  const free = createMemo<number | null>((prev = props.memory.stream === props.stream ? props.memory.step : null) => {
     const t = timeline();
     return t && w() ? tapeStep(t[0], t[1], bars(), off(), prev) : prev;
-  }, props.memory.stream === props.stream ? props.memory.step : null);
-  createEffect(() => {
-    props.memory.stream = props.stream;
-    props.memory.step = free();
+  });
+  createEffect(() => [props.stream, free()] as const, ([stream, step]) => {
+    props.memory.stream = stream;
+    props.memory.step = step;
   });
   /** Held while the pointer is over the bars or drags: the step, the offset and the newest time drawn. */
   const [held, setHeld] = createSignal<{ step: number; off: number; last: number } | null>(null);
@@ -203,20 +202,14 @@ function Bars(props: { ctx: LogCtx; lines: () => Line[]; stream: number; memory:
       if (!t || !step) return null;
       const o = h?.off ?? off();
       return { step, off: o, right: barOf(h?.last ?? t[1], step, o), bars: bars(), utc: utc() };
-    },
-    null,
-    { equals: (a, b) => a === b || (!!a && !!b && a.step === b.step && a.off === b.off && a.right === b.right && a.bars === b.bars && a.utc === b.utc) },
-  );
+    }, { equals: (a, b) => a === b || (!!a && !!b && a.step === b.step && a.off === b.off && a.right === b.right && a.bars === b.bars && a.utc === b.utc) });
   /** The bars counted: all the lines' (those a hold keeps past the right edge are counted already when it ends). */
   const counted = createMemo(
     () => {
       const a = axis();
       const t = timeline();
       return a && t ? { step: a.step, off: a.off, lo: barOf(t[0], a.step, a.off), hi: barOf(t[1], a.step, a.off) } : null;
-    },
-    null,
-    { equals: (a, b) => a === b || (!!a && !!b && a.step === b.step && a.off === b.off && a.lo === b.lo && a.hi === b.hi) },
-  );
+    }, { equals: (a, b) => a === b || (!!a && !!b && a.step === b.step && a.off === b.off && a.lo === b.lo && a.hi === b.hi) });
   // Counted again when the lines or those bars change: not as the strip is resized, nor as the pointer comes and goes.
   const hist = createMemo(() => {
     const b = counted();
@@ -227,21 +220,13 @@ function Bars(props: { ctx: LogCtx; lines: () => Line[]; stream: number; memory:
   // that is a marker of its own (below). Colours are read once per theme — reading them makes the browser work out
   // the styles of the whole page, which a log that streams changes all the time.
   const [theme, setTheme] = createSignal(document.documentElement.dataset.theme);
-  onMount(() => {
+  onSettled(() => {
     const mo = new MutationObserver(() => setTheme(document.documentElement.dataset.theme));
     mo.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
-    onCleanup(() => mo.disconnect());
+    return () => mo.disconnect();
   });
   let palette: { theme: string | undefined; fill: string[]; text: string; line: string; font: string } | undefined;
-  createEffect(() => {
-    const h = hist();
-    const a = axis();
-    const width = w();
-    const t = theme();
-    const hidden = c.levels();
-    const range = c.range();
-    // (The first bar's, not the first line's time: that moves with every line that comes.)
-    const first = counted()?.lo;
+  createEffect(() => ({ h: hist(), a: axis(), width: w(), t: theme(), hidden: c.levels(), range: c.range(), first: counted()?.lo }), ({ h, a, width, t, hidden, range, first }) => {
     let pal = palette;
     if (!pal || pal.theme !== t) {
       const css = getComputedStyle(canvas);
@@ -360,13 +345,11 @@ function Bars(props: { ctx: LogCtx; lines: () => Line[]; stream: number; memory:
       frame = 0;
       const a = axis();
       const d = drag();
-      batch(() => {
-        setHoverX(pending);
-        if (a && d) {
-          const to = barAtX(a, pending, w());
-          if (to !== d.to) setDrag({ ...d, to });
-        }
-      });
+      setHoverX(pending);
+      if (a && d) {
+        const to = barAtX(a, pending, w());
+        if (to !== d.to) setDrag({ ...d, to });
+      }
     });
   };
   let resting: ReturnType<typeof setTimeout> | undefined;
@@ -382,10 +365,8 @@ function Bars(props: { ctx: LogCtx; lines: () => Line[]; stream: number; memory:
     cancelAnimationFrame(frame);
     frame = 0;
     clearTimeout(resting);
-    batch(() => {
-      setHoverX(null);
-      if (!drag()) setHeld(null);
-    });
+    setHoverX(null);
+    if (!drag()) setHeld(null);
   };
   /**
    * To the first line of a bar, or the nearest shown if none of its lines is. A bar outside the time picked shows all the
@@ -395,10 +376,10 @@ function Bars(props: { ctx: LogCtx; lines: () => Line[]; stream: number; memory:
     const [t0, t1] = spanTime(a, b, b);
     if (outside(c.range(), t0, t1)) {
       const first = nearestIn(c.base(), t0, t1);
-      batch(() => {
-        c.setRange(null);
-        if (first?.kept && first.key >= t0 && first.key < t1 && !c.withKept()) c.setRange([t0, t1]);
-      });
+      // A click outside the picked interval changes both the filter and
+      // the positions of lines. Pick from the resulting view in each case.
+      flush(() => c.setRange(null));
+      if (first?.kept && first.key >= t0 && first.key < t1 && !c.withKept()) flush(() => c.setRange([t0, t1]));
     }
     const l = nearestIn(c.shown(), t0, t1);
     if (l) c.select(l, true);
@@ -423,7 +404,7 @@ function Bars(props: { ctx: LogCtx; lines: () => Line[]; stream: number; memory:
       else goTo(a, d.from);
     }
     // Let go of, or taken away, past the strip: the bars move on (over it, once the pointer rests a while).
-    if (!over) away();
+    if (!over) { away(); setHeld(null); }
     else hold();
   };
   const down = (e: PointerEvent) => {

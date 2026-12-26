@@ -1,4 +1,5 @@
-import { type Accessor, createMemo, createSignal, Index, type JSX, onCleanup, onMount } from "solid-js";
+import { type Accessor, createMemo, createSignal, For, onSettled } from "solid-js";
+import { type JSX } from "@solidjs/web";
 
 export interface VirtualListHandle {
   /** Scrolls just enough to show row `i`. */
@@ -37,18 +38,18 @@ export function VirtualList<T>(props: {
     },
   };
 
-  onMount(() => {
+  onSettled(() => {
     const ro = new ResizeObserver(() => setHeight(el.clientHeight));
     ro.observe(el);
-    onCleanup(() => ro.disconnect());
     props.ref?.(el, handle);
+    return () => ro.disconnect();
   });
 
   return (
     <div class={`vlist ${props.class ?? ""}`} ref={el} onScroll={() => setScrollTop(el.scrollTop)}>
       <div style={{ height: `${props.items.length * props.rowHeight + 2 * PAD}px`, position: "relative" }}>
         <div style={{ transform: `translateY(${PAD + start() * props.rowHeight}px)` }}>
-          <Index each={visible()}>{(item, i) => props.children(item, () => start() + i)}</Index>
+          <For keyed={false} each={visible()}>{(item, i) => props.children(item, () => start() + i)}</For>
         </div>
       </div>
     </div>

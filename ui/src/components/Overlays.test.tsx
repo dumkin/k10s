@@ -1,10 +1,13 @@
-import { render } from "solid-js/web";
+import { flush } from "solid-js";
+import { render } from "@solidjs/web";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { advance, dispatch } from "../test/turn";
 import { installHotkeys, isMac } from "../lib/hotkeys";
 import { replicasError } from "../registry/actions";
-import { ask, busyToast, dialog, dismissToast, setDialog, toast, toasts } from "../state/ui";
+import { ask as openDialog, busyToast, dialog, dismissToast, setDialog, toast, toasts } from "../state/ui";
 import { DIALOG_ARM_MS, DIALOG_MAX_ITEMS, Dialog, TOAST_LEAVE_MS, Toasts } from "./Overlays";
 
+const ask: typeof openDialog = (options) => flush(() => openDialog(options));
 const errors: string[] = [];
 let dispose: () => void;
 
@@ -36,17 +39,17 @@ const settled = <T,>(p: Promise<T>) => Promise.race([p, new Promise<"pending">((
 const armed = () => new Promise((r) => setTimeout(r, DIALOG_ARM_MS + 20));
 const button = (label: string) => [...document.querySelectorAll<HTMLButtonElement>(".dialog button")].find((b) => b.textContent?.trim() === label)!;
 /** A real mouse click (`detail` 1, 2 for the second click of a double-click); `button.click()` looks like keyboard activation (`detail` 0). */
-const mouseClick = (el: Element, detail = 1) => el.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, detail }));
+const mouseClick = (el: Element, detail = 1) => dispatch(el, new MouseEvent("click", { bubbles: true, cancelable: true, detail }));
 const input = () => document.querySelector<HTMLInputElement>(".dialog input")!;
 const press = (target: Element, key: string, init: KeyboardEventInit = {}) => {
   const e = new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true, ...init });
-  target.dispatchEvent(e);
+  dispatch(target, e);
   return e;
 };
 const modEnter = (target: Element, init: KeyboardEventInit = {}) => press(target, "Enter", { ...(isMac ? { metaKey: true } : { ctrlKey: true }), ...init });
 const type = (value: string) => {
   input().value = value;
-  input().dispatchEvent(new InputEvent("input", { bubbles: true }));
+  dispatch(input(), new InputEvent("input", { bubbles: true }));
 };
 
 describe("confirm dialog", () => {
@@ -175,10 +178,10 @@ describe("fields and choices", () => {
     const [image, namespace] = [...document.querySelectorAll<HTMLInputElement>(".dialog .dlg-field input")];
     expect(document.activeElement).toBe(image);
     namespace.value = "  ";
-    namespace.dispatchEvent(new InputEvent("input", { bubbles: true }));
+    dispatch(namespace, new InputEvent("input", { bubbles: true }));
     expect(button("Open shell").disabled).toBe(true);
     namespace.value = " kube-system ";
-    namespace.dispatchEvent(new InputEvent("input", { bubbles: true }));
+    dispatch(namespace, new InputEvent("input", { bubbles: true }));
     await armed();
     press(namespace, "Enter");
     expect(await settled(result)).toEqual({ input: "", checkbox: false, fields: ["busybox:1.37", "kube-system"] });
@@ -217,7 +220,7 @@ describe("replicasError", () => {
 const typeConfirmation = (value: string) => {
   const el = document.querySelector<HTMLInputElement>(".dlg-confirm input")!;
   el.value = value;
-  el.dispatchEvent(new InputEvent("input", { bubbles: true }));
+  dispatch(el, new InputEvent("input", { bubbles: true }));
   return el;
 };
 
@@ -262,6 +265,7 @@ describe("typed confirmation", () => {
     press(button("Cancel"), "Tab", { shiftKey: true });
     expect(document.activeElement).toBe(force);
     force.click();
+    flush();
     await Promise.resolve();
     expect(document.querySelector(".dlg-confirm")).not.toBeNull();
     expect(document.activeElement).toBe(document.querySelector(".dlg-confirm input"));
@@ -311,42 +315,46 @@ describe("toasts", () => {
   it("keeps failures until dismissed with their button; a click on the text does not close them", () => {
     toast("error", "Delete failed for 3 of 40", "z1 shop/web-0: forbidden", { sticky: true, copy: "all of it" });
     toast("success", "Deleted 37 objects");
-    vi.advanceTimersByTime(60_000);
+    advance(60_000);
     expect(shown()).toEqual(["Delete failed for 3 of 40"]);
     document.querySelector<HTMLElement>(".toast .t-detail")!.click();
+    flush();
     expect(shown()).toEqual(["Delete failed for 3 of 40"]);
     document.querySelector<HTMLButtonElement>(".toast button[aria-label=Dismiss]")!.click();
+    flush();
     expect(shown()).toEqual([]);
   });
 
   it("does not let newer toasts push a failure off the screen", () => {
-    toast("error", "Restart failed for web", undefined, { sticky: true });
+    flush(() => toast("error", "Restart failed for web", undefined, { sticky: true }));
     for (let i = 0; i < 8; i++) toast("info", `note ${i}`);
+    flush();
     expect(shown()).toHaveLength(5);
     expect(shown()[0]).toBe("Restart failed for web");
   });
 
   it("show what is running with a spinner until it ends, however long it takes", () => {
     const done = busyToast("Restarting 12 deployments…");
+    flush();
     for (let i = 0; i < 6; i++) toast("info", `note ${i}`);
-    vi.advanceTimersByTime(105_000);
+    advance(105_000);
     expect(shown()).toEqual(["Restarting 12 deployments…"]);
     expect(document.querySelector(".toast.busy .spinner")).not.toBeNull();
     expect(document.querySelector(".toast.busy")?.getAttribute("role")).toBe("status");
-    done();
+    flush(done);
     expect(shown()).toEqual([]);
   });
 
   it("pauses while hovered", () => {
-    toast("info", "Copied to clipboard");
+    flush(() => toast("info", "Copied to clipboard"));
     const el = document.querySelector(".toast")!;
-    vi.advanceTimersByTime(3000);
+    advance(3000);
     el.dispatchEvent(new MouseEvent("mouseover", { bubbles: true }));
     el.dispatchEvent(new MouseEvent("mouseenter"));
-    vi.advanceTimersByTime(10_000);
+    advance(10_000);
     expect(shown()).toEqual(["Copied to clipboard"]);
     el.dispatchEvent(new MouseEvent("mouseleave"));
-    vi.advanceTimersByTime(1600);
+    advance(1600);
     expect(shown()).toEqual([]);
   });
 
@@ -355,11 +363,12 @@ describe("toasts", () => {
     setDialog(null);
     toast("info", "first");
     toast("info", "second");
+    flush();
     press(document.body, "Escape", { code: "Escape" });
     expect(shown()).toEqual(["first"]);
     // Still there, fading out, under the one left.
     expect([...document.querySelectorAll(".toast .t-title")].map((e) => e.textContent)).toEqual(["first", "second"]);
-    vi.advanceTimersByTime(TOAST_LEAVE_MS);
+    advance(TOAST_LEAVE_MS);
     expect([...document.querySelectorAll(".toast .t-title")].map((e) => e.textContent)).toEqual(["first"]);
   });
 
@@ -367,6 +376,7 @@ describe("toasts", () => {
     const writeText = vi.fn(async () => {});
     Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
     toast("error", "Delete failed for 2 of 2", "…", { sticky: true, copy: "prod-eu-z1\tshop\tweb-0\tforbidden" });
+    flush();
     [...document.querySelectorAll<HTMLButtonElement>(".toast button")].find((b) => b.textContent?.includes("Copy details"))!.click();
     await vi.runAllTimersAsync();
     expect(writeText).toHaveBeenCalledWith("prod-eu-z1\tshop\tweb-0\tforbidden");

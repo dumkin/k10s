@@ -1,4 +1,5 @@
-import { createMemo, createSignal, For, type JSX, Match, onCleanup, onMount, Show, Switch } from "solid-js";
+import { createMemo, createSignal, For, Match, onSettled, Show, Switch } from "solid-js";
+import { type JSX } from "@solidjs/web";
 import { Icon } from "../../components/Icon";
 import { Popover } from "../../components/Popover";
 import { type Change, changes, type CompareOptions, deepEqual, type Hide, isSecret, pairDiff, type Path, pathText, secretText, strip, yamlLines } from "../../lib/compare/diff";
@@ -121,7 +122,7 @@ export function textChange(a: string, b: string): { first: string; more: number 
 /** Objects compared with the one the tab is of: pinned ones, or those of its name in the other clusters. */
 export function CompareTab(props: DetailProps) {
   const settings = compareSettings;
-  const self = createMemo(() => rowRef(props.row, props.resourceKey), undefined, { equals: sameRef });
+  const self = createMemo(() => rowRef(props.row, props.resourceKey), { equals: sameRef });
   const selfId = () => refId(self());
   /** Pinned, or marked with it: then the objects of its name in other clusters are not compared unless asked. */
   const withs = createMemo(() => comparedWith(self()));
@@ -168,10 +169,7 @@ export function CompareTab(props: DetailProps) {
       for (const p of others()) add(p, "pin");
       for (const t of twins()) if (t.included && t.state === "found") add({ ...self(), cluster: t.cluster }, "twin");
       return out;
-    },
-    undefined,
-    { equals: (a, b) => a.length === b.length && a.every((s, i) => s.id === b[i].id && s.role === b[i].role) },
-  );
+    }, { equals: (a, b) => a.length === b.length && a.every((s, i) => s.id === b[i].id && s.role === b[i].role) });
   const sideById = createMemo(() => new Map(sides().map((s) => [s.id, s])));
   const loaded = loadSides(sides, rowOf);
   const loadedById = createMemo(() => new Map(loaded().map((l) => [l.id, l])));
@@ -182,7 +180,7 @@ export function CompareTab(props: DetailProps) {
   const loading = () => loaded().some((l) => l.loading());
 
   // ------------------------------------------------------------------ what differs
-  const opts = createMemo((): CompareOptions => ({ status: settings().status, noise: settings().noise }), undefined, { equals: (a, b) => a.status === b.status && a.noise === b.noise });
+  const opts = createMemo((): CompareOptions => ({ status: settings().status, noise: settings().noise }), { equals: (a, b) => a.status === b.status && a.noise === b.noise });
   const objs = createMemo(() => compared().map((l) => l.obj()));
   const listFor = (o: CompareOptions) => (ready() ? changes(objs().map((x) => strip(x, o))) : []);
   const list = createMemo(() => listFor(opts()));
@@ -256,10 +254,10 @@ export function CompareTab(props: DetailProps) {
   // ------------------------------------------------------------------ layout
   let root!: HTMLDivElement;
   const [width, setWidth] = createSignal(0);
-  onMount(() => {
+  onSettled(() => {
     const ro = new ResizeObserver(() => setWidth(root.offsetWidth));
     ro.observe(root);
-    onCleanup(() => ro.disconnect());
+    return () => ro.disconnect();
   });
   const split = () => settings().layout === "split" || (settings().layout === "auto" && width() >= SPLIT_FROM);
 
@@ -304,10 +302,10 @@ export function CompareTab(props: DetailProps) {
     <div class="cmp" ref={root}>
       <div class="toolbar">
         <div class="seg">
-          <button class="btn sm ghost" classList={{ on: settings().view === "changes" }} onClick={() => show("changes")} title="The fields that differ, in every object compared">
+          <button class={["btn sm ghost", { on: settings().view === "changes" }]} onClick={() => show("changes")} title="The fields that differ, in every object compared">
             Changes
           </button>
-          <button class="btn sm ghost" classList={{ on: settings().view === "yaml" }} onClick={() => show("yaml")} title="Two of them as YAML, side by side">
+          <button class={["btn sm ghost", { on: settings().view === "yaml" }]} onClick={() => show("yaml")} title="Two of them as YAML, side by side">
             YAML
           </button>
         </div>
@@ -315,7 +313,7 @@ export function CompareTab(props: DetailProps) {
           <div class="seg" title="Which object this one is shown against">
             <For each={compared().slice(1)}>
               {(l) => (
-                <button class="btn sm ghost" classList={{ on: other()?.id === l.id }} onClick={() => setPairWith(l.id)}>
+                <button class={["btn sm ghost", { on: other()?.id === l.id }]} onClick={() => setPairWith(l.id)}>
                   <Label id={l.id} />
                 </button>
               )}
@@ -327,9 +325,8 @@ export function CompareTab(props: DetailProps) {
           <span class="spinner" />
         </Show>
         <button
-          class="btn sm ghost"
-          classList={{ on: settings().status }}
-          aria-pressed={settings().status}
+          class={["btn sm ghost", { on: settings().status }]}
+          aria-pressed={settings().status ? "true" : "false"}
           onClick={() => setCompareSetting("status", !settings().status)}
           title={`Compare status too: what the cluster reports, not what was asked for${statusMore() ? ` (${statusMore()} more field${statusMore() === 1 ? "" : "s"} differ there)` : ""}`}
         >
@@ -339,9 +336,8 @@ export function CompareTab(props: DetailProps) {
           </Show>
         </button>
         <button
-          class="btn sm ghost"
-          classList={{ on: settings().noise }}
-          aria-pressed={settings().noise}
+          class={["btn sm ghost", { on: settings().noise }]}
+          aria-pressed={settings().noise ? "true" : "false"}
           onClick={() => setCompareSetting("noise", !settings().noise)}
           title={`Compare what differs between any two objects too: uid, resourceVersion, generation, creation time, managed fields, owners' uids, last-applied-configuration, the rollout's revision, the IPs and node ports a cluster picked for a Service${noiseMore() ? ` (${noiseMore()} more field${noiseMore() === 1 ? "" : "s"} differ there)` : ""}`}
         >
@@ -351,7 +347,7 @@ export function CompareTab(props: DetailProps) {
           </Show>
         </button>
         <Show when={secrets()}>
-          <button class="btn sm ghost" classList={{ on: revealed() }} aria-pressed={revealed()} onClick={() => setRevealed(!revealed())} title={revealed() ? "Hide the Secrets' values again" : "Show the Secrets' values (data, stringData)"}>
+          <button class={["btn sm ghost", { on: revealed() }]} aria-pressed={revealed() ? "true" : "false"} onClick={() => setRevealed(!revealed())} title={revealed() ? "Hide the Secrets' values again" : "Show the Secrets' values (data, stringData)"}>
             <Icon name={revealed() ? "eye-off" : "eye"} size={12} />
             {revealed() ? "Hide values" : "Reveal values"}
           </button>
@@ -404,7 +400,7 @@ export function CompareTab(props: DetailProps) {
                       ? `${t.cluster}: loading`
                       : `${props.row.n} in ${t.cluster} — click to ${t.included ? "leave it out" : "compare with it"}`;
             return (
-              <button class="chip cmp-chip twin" classList={{ off: !t.included || t.state !== "found", missing: t.state === "missing" }} aria-pressed={t.included} onClick={toggle} title={title()}>
+              <button class={["chip cmp-chip twin", { off: !t.included || t.state !== "found", missing: t.state === "missing" }]} aria-pressed={t.included ? "true" : "false"} onClick={toggle} title={title()}>
                 <span class="swatch" style={{ background: clusterColor(t.cluster) }} />
                 <span class="ellipsis">{shortName(t.cluster)}</span>
                 <Switch>
@@ -589,7 +585,7 @@ function ChangesTable(props: {
                 const last = pathText(c.path.slice(-1));
                 const cut = sharedCut(c.values);
                 return (
-                  <tr classList={{ "sec-start": i() > 0 && shown()[i() - 1].path[0] !== c.path[0] }}>
+                  <tr class={{ "sec-start": i() > 0 && shown()[i() - 1].path[0] !== c.path[0] }}>
                     {/* Cut at its start when it does not fit: the field is at its end. */}
                     <td class="cmp-path" title={`${full}\nClick: the YAML here`} onClick={() => props.onPick(c, 0)}>
                       <span class="cmp-path-text">
@@ -599,17 +595,17 @@ function ChangesTable(props: {
                     </td>
                     <For each={c.values}>
                       {(v, k) => {
-                        const same = k() > 0 && deepEqual(v, c.values[0]);
+                        const same = createMemo(() => k() > 0 && deepEqual(v, c.values[0]));
                         // Again when values are revealed or hidden.
                         const shown = createMemo(() => {
                           const x = cell(v, c.path, hides()[k()], props.revealed);
                           // Texts: the first line that differs from this object's.
-                          const lines = k() > 0 && !same && x.kind === "more" && isBlock(v) && isBlock(c.values[0]) ? textChange(c.values[0], v) : null;
+                          const lines = k() > 0 && !same() && x.kind === "more" && isBlock(v) && isBlock(c.values[0]) ? textChange(c.values[0], v) : null;
                           const text = lines ? `${lines.first}${lines.more ? ` (+${lines.more} more)` : ""}` : cut && x.text === v ? `…${x.text.slice(cut)}` : x.text;
                           return { ...x, text };
                         });
                         return (
-                          <td class={`cmp-val ${shown().kind}`} classList={{ same, diff: k() > 0 && !same }} title={shown().title} onClick={() => props.onPick(c, k())}>
+                          <td class={[`cmp-val ${shown().kind}`, { same: same(), diff: k() > 0 && !same() }]} title={shown().title} onClick={() => props.onPick(c, k())}>
                             {shown().text}
                           </td>
                         );

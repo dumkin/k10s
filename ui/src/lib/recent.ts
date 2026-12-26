@@ -1,4 +1,4 @@
-import type { Accessor } from "solid-js";
+import { type Accessor } from "solid-js";
 import { arrayOf, isString, persisted } from "./persist";
 
 // Filters and queries used lately: a field offers them again (↑ in it, or a click on its icon, see RecentMenu).
@@ -38,11 +38,11 @@ export function recentList(key: string, limit: number): RecentList {
       const s = text.trim();
       if (s.length < 2 || chosen < cleared || chosen < (forgotten.get(s) ?? -Infinity)) return;
       // Leaving the field remembers what it holds: often what was just picked or remembered on ↵.
-      if (list()[0] !== s) setList([s, ...list().filter((x) => x !== s)].slice(0, limit));
+      setList((prev) => prev[0] === s ? prev : [s, ...prev.filter((x) => x !== s)].slice(0, limit));
     },
     forget(text) {
       forgotten.set(text, moment());
-      if (list().includes(text)) setList(list().filter((x) => x !== text));
+      setList((prev) => prev.includes(text) ? prev.filter((x) => x !== text) : prev);
     },
     clear() {
       cleared = moment();

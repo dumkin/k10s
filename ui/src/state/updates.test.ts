@@ -1,4 +1,4 @@
-import { createRoot } from "solid-js";
+import { createRoot, flush } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { UpdateInfo } from "../lib/backend";
 
@@ -154,12 +154,14 @@ describe("updates", () => {
     await restart();
     const toggle = () => void collectCommands("").find((c) => c.id === "app:update-auto")?.run({ additive: false });
     toggle();
-    toggle();
+    flush();
+    flush(toggle);
     expect(autoUpdate()).toBe(true);
     expect(engine.checkUpdate).toHaveBeenCalledTimes(1);
     localStorage.removeItem(UP_TO_DATE);
     toggle();
-    toggle();
+    flush();
+    flush(toggle);
     expect(engine.checkUpdate).toHaveBeenCalledTimes(2);
   });
 

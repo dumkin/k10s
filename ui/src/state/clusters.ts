@@ -1,6 +1,5 @@
 import { HELM_RELEASES, HELM_RESOURCE } from "../lib/helm";
-import { batch, createSignal } from "solid-js";
-import { createStore } from "solid-js/store";
+import { createSignal, createStore } from "solid-js";
 import { backend, type ClusterInfo, type ClusterState, type ContextInfo, type ContextList, errorMessage, type ResourceInfo } from "../lib/backend";
 import { assignColors, type ClusterFamily, families, shortNames, zoneOf } from "../lib/clusters";
 import { arrayOf, isObject, isString, persisted, setting } from "../lib/persist";
@@ -124,22 +123,20 @@ export const needsWelcome = globalMemo(() => {
 export async function loadContexts() {
   try {
     const list = await backend().listContexts();
-    batch(() => {
-      setContexts(list.contexts);
-      setKubeconfigPaths(list.paths);
-      setContextList(list);
-      setContextsError(null);
-      // No contexts at all means the kubeconfig is missing or unreadable right now (wrong KUBECONFIG,
-      // a tool rewriting it): keep the saved selection instead of wiping it.
-      if (!list.contexts.length) return;
-      const known = new Set(list.contexts.map((c) => c.name));
-      const cur = selectedClusters();
-      const kept = cur.filter((c) => known.has(c));
-      const next = kept.length ? kept : list.current && known.has(list.current) ? [list.current] : [];
-      // The same selection (a reload): marks, menus and the recent list stay as they are. Still connected.
-      if (next.length === cur.length && next.every((c, i) => c === cur[i])) for (const c of next) void ensureConnected(c);
-      else setSelectedClusters(next);
-    });
+    setContexts(list.contexts);
+    setKubeconfigPaths(list.paths);
+    setContextList(list);
+    setContextsError(null);
+    // No contexts at all means the kubeconfig is missing or unreadable right now (wrong KUBECONFIG,
+    // a tool rewriting it): keep the saved selection instead of wiping it.
+    if (!list.contexts.length) return;
+    const known = new Set(list.contexts.map((c) => c.name));
+    const cur = selectedClusters();
+    const kept = cur.filter((c) => known.has(c));
+    const next = kept.length ? kept : list.current && known.has(list.current) ? [list.current] : [];
+    // The same selection (a reload): marks, menus and the recent list stay as they are. Still connected.
+    if (next.length === cur.length && next.every((c, i) => c === cur[i])) for (const c of next) void ensureConnected(c);
+    else setSelectedClusters(next);
   } catch (e) {
     setContextsError(errorMessage(e));
   }
@@ -159,6 +156,10 @@ export function toggleCluster(name: string) {
   } else setSelectedClusters([...cur, name]);
 }
 
+// Selection, context loading and engine events can request the same connection
+// before the store has committed "connecting". Only the latest attempt can win.
+const connecting = new Map<string, symbol>();
+
 /**
  * Connects (or with `force`, reconnects with fresh credentials) a cluster. Resolves to whether it is
  * connected now — the error itself lands in `clusterStatus`. Open tables, pickers and log streams of the
@@ -166,15 +167,22 @@ export function toggleCluster(name: string) {
  */
 export async function ensureConnected(name: string, force = false): Promise<boolean> {
   const st = clusterStatus[name];
+  if (!force && connecting.has(name)) return false;
   if (!force && (st?.state === "connected" || st?.state === "connecting") && (st.info || st.state === "connecting")) return st.state === "connected";
-  setClusterStatus(name, { state: "connecting", message: undefined });
+  const attempt = Symbol();
+  connecting.set(name, attempt);
+  setClusterStatus((draft) => { draft[name] = { state: "connecting", message: undefined }; });
   try {
     const info = await (force ? backend().reconnect(name) : backend().connect(name));
-    setClusterStatus(name, { state: "connected", info, version: info.version ?? undefined, message: undefined });
+    if (connecting.get(name) !== attempt) return false;
+    setClusterStatus((draft) => { draft[name] = { state: "connected", info, version: info.version ?? undefined, message: undefined }; });
     return true;
   } catch (e) {
-    setClusterStatus(name, { state: "error", message: errorMessage(e), info: undefined });
+    if (connecting.get(name) !== attempt) return false;
+    setClusterStatus((draft) => { draft[name] = { state: "error", message: errorMessage(e), info: undefined }; });
     return false;
+  } finally {
+    if (connecting.get(name) === attempt) connecting.delete(name);
   }
 }
 
@@ -191,7 +199,7 @@ export function retryCluster(name: string): Promise<boolean> {
 
 export async function refreshDiscovery(name: string) {
   const info = await backend().refreshDiscovery(name);
-  setClusterStatus(name, { state: "connected", info, version: info.version ?? undefined });
+  setClusterStatus((draft) => { draft[name] = { state: "connected", info, version: info.version ?? undefined }; });
 }
 
 export function saveClusterSet(name: string, clusters = selectedClusters()) {
@@ -212,10 +220,10 @@ export function listenEngineEvents() {
     const prev = clusterStatus[e.context];
     if (e.state === "connected") {
       // Keep the discovery info we already have; `ensureConnected` fills it in.
-      setClusterStatus(e.context, { ...prev, state: "connected", version: e.version, message: undefined });
+      setClusterStatus((draft) => { draft[e.context] = { ...draft[e.context], state: "connected", version: e.version, message: undefined }; });
       if (!prev?.info && selectedClusters().includes(e.context)) void ensureConnected(e.context, false);
     } else {
-      setClusterStatus(e.context, { ...prev, state: e.state, message: e.message, ...(e.state === "disconnected" ? { info: undefined } : {}) });
+      setClusterStatus((draft) => { draft[e.context] = { ...draft[e.context], state: e.state, message: e.message, ...(e.state === "disconnected" ? { info: undefined } : {}) }; });
     }
   });
 }
