@@ -1,4 +1,4 @@
-import { createSignal, getOwner, onCleanup, onSettled } from "solid-js";
+import { createSignal, flush, getOwner, onCleanup, onSettled } from "solid-js";
 import { type JSX, Portal } from "@solidjs/web";
 import { bind, bindAll, canonicalCombo, keyCombos } from "../lib/hotkeys";
 import { popoverClosed, popoverOpened } from "../state/ui";
@@ -81,7 +81,9 @@ export function Popover(props: PopoverProps) {
   };
 
   onSettled(() => {
-    const off = bind({ combo: "escape", run: () => props.onClose(), inInputs: true, priority: 100 });
+    // A close that returns false (the details action menu) passes Escape to
+    // the next binding. Its modalOpen() check must see the menu already gone.
+    const off = bind({ combo: "escape", run: () => flush(() => props.onClose()), inInputs: true, priority: 100 });
     // While it is open the keys are its own: the table and the details behind it don't move (see `modalOpen`).
     popoverOpened();
     // A menu takes the keyboard at once, on its first item (a picker's search field takes it by itself). Whatever

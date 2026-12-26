@@ -691,8 +691,12 @@ export function LogViewer(props: LogViewerProps) {
       next.add(l);
       if (set === expanded) opened = l;
     }
-    // Opening a line selects it and keeps it where it is.
-    if (selected() !== l) setSelected(l);
+    // Anchor the new selection in the old layout. Otherwise the view can
+    // scroll to the previous selection and back in the same frame.
+    if (selected() !== l) {
+      lines?.anchorHere(l);
+      setSelected(l);
+    }
     setFollow(false);
     put(next);
   };

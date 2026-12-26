@@ -66,8 +66,8 @@ export interface LinesHandle {
   page(dir: 1 | -1, at: Line | null): Line | null;
   /** Before the lines change: the screen holds on to the line it shows now, where the view is now. */
   sync(): void;
-  /** The screen holds on to what it shows now (it stopped following: a pause). */
-  anchorHere(): void;
+  /** Hold the view on its current line or an explicitly picked one, before a layout change. */
+  anchorHere(line?: Line): void;
   /** Until when new lines had better wait (Infinity: while the pointer is down; 0: they need not). */
   busyUntil(): number;
   /** Whether the lines are on screen at all (a dock tab not shown is not). */
@@ -192,7 +192,11 @@ export function LogLines(props: { ctx: LogCtx; ref: (h: LinesHandle | undefined)
     // The box with its scroll bars: which lines are drawn does not depend on a scroll bar coming and going. A box
     // of no height (a dock tab not shown) draws nothing.
     const ro = new ResizeObserver(() => {
-      setHeight(el.offsetHeight);
+      const h = el.offsetHeight;
+      // A new horizontal scrollbar can shrink the viewport after pinning
+      // without resizing the outer box. Only follow, never move a reader.
+      if (h && h === height() && following() && el.scrollTop + el.clientHeight < el.scrollHeight - 1) pin();
+      setHeight(h);
       setWidth(el.offsetWidth);
     });
     ro.observe(el);
@@ -342,11 +346,10 @@ export function LogLines(props: { ctx: LogCtx; ref: (h: LinesHandle | undefined)
   onCleanup(() => clearTimeout(leadTimer));
 
   /** The place at `y` (a scroll offset): the selected line when it is wholly on screen, else the line at the top. */
-  const placeAt = (y: number): Place | null => {
+  const placeAt = (y: number, sel = untrack(c.selected)): Place | null => {
     const L = untrack(layout);
     if (!L.lines.length) return null;
     const at = y - untrack(headH);
-    const sel = untrack(c.selected);
     if (sel) {
       const k = indexAtPos(L.lines, sel.pos);
       if (L.lines[k] === sel) {
@@ -380,9 +383,9 @@ export function LogLines(props: { ctx: LogCtx; ref: (h: LinesHandle | undefined)
   let graceUntil = 0;
   let pressed = false;
   /** The screen holds on to what is at `y` now. */
-  const here = (y: number) => {
+  const here = (y: number, line?: Line) => {
     setTop(y);
-    setAnchor(placeAt(y));
+    setAnchor(placeAt(y, line));
   };
   /** Before the layout changes: where the view is now (it may have scrolled since its last scroll event). */
   const sync = () => {
@@ -405,8 +408,11 @@ export function LogLines(props: { ctx: LogCtx; ref: (h: LinesHandle | undefined)
     here(expectY);
     report();
   };
-  // The one writer of the vertical scroll position.
-  createEffect(() => [viewTop(), following(), shownBox(), following() && layout()] as const, ([y, f, visible]) => {
+  const [textCols, setTextCols] = createSignal(0);
+  // Widths are collected by the rendered rows. While following, pin once
+  // they settle too: a horizontal scrollbar can disappear and return in a
+  // single commit, leaving ResizeObserver with the same final box.
+  createEffect(() => [viewTop(), following(), shownBox(), following() && layout(), following() && textCols()] as const, ([y, f, visible]) => {
     if (!visible) return;
     if (f) return pin();
     if (Math.abs(el.scrollTop - y) <= 1) return;
@@ -443,7 +449,6 @@ export function LogLines(props: { ctx: LogCtx; ref: (h: LinesHandle | undefined)
   const hEnd = createMemo<number>((prev = WHOLE) => (wrap() ? Number.POSITIVE_INFINITY : textEnd(prev, Math.ceil((left() + width() - textX()) / charW()), selecting())));
   /** How much of a line is coloured: what is drawn while following and reading; all of it once scrolled that far. */
   const tokenUpTo = createMemo<number>((prev = TOKEN_UPTO) => (selecting() ? prev : Math.max(prev, hEnd() <= TOKEN_UPTO ? TOKEN_UPTO : Number.POSITIVE_INFINITY)));
-  const [textCols, setTextCols] = createSignal(0);
   /** What a row's width depends on besides its text (pretty, time, sources, columns, wrapping) and the lines' start. */
   const widthKey = createMemo(() => `${pretty()}|${showTs()}|${srcChars()}|${colChars()}|${wrap()}|${!layout().lines.length}`);
   let noted = "";
@@ -739,8 +744,7 @@ export function LogLines(props: { ctx: LogCtx; ref: (h: LinesHandle | undefined)
       return L.lines.length ? L.lines[indexAt(L, Math.max(0, el.scrollTop + was - headH()))] : null;
     },
     sync,
-    // Pause captures the current viewport before pausedAt commits.
-    anchorHere: () => el && shownBox() && here(el.scrollTop),
+    anchorHere: (line) => el && shownBox() && here(el.scrollTop, line),
     busyUntil: () => (pressed ? Number.POSITIVE_INFINITY : following() ? 0 : gestureUntil),
     shown: () => shownBox(),
     holdPos() {
