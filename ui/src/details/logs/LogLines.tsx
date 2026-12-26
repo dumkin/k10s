@@ -873,12 +873,31 @@ export function LogLines(props: { ctx: LogCtx; ref: (h: LinesHandle | undefined)
     }
     const s = () => (pretty() ? c.structures.get(l) : null);
     const head = createMemo(() => headOf(l, s(), pretty(), pinnedKeys(), c.hl(), tokenUpTo()));
-    const folded = () => foldsOf(l);
-    const more = () => {
-      const m = l.more;
-      if (!m) return [];
-      return folded() ? m.slice(0, FOLD_SHOW) : m;
-    };
+    // New frames replace the row key (redraw). A single-line entry needs
+    // neither a list of continuations nor a subscription to folding.
+    const frames = l.more;
+    const continuations = frames?.length ? (
+      <>
+        <For each={foldsOf(l) ? frames.slice(0, FOLD_SHOW) : frames}>
+          {(text) => (
+            <div class={[`ln cont lvl-${l.lvl}`, { sel: c.selected() === l, inspan: inSpan(l) }]} onMouseDown={noShiftSelect} onClick={(e) => clickLine(l, e)}>
+              <span class="ln-x" />
+              <Prefix l={l} cont />
+              <RowText pieces={textPieces(text, text.includes("\x1b"), pretty(), c.hl(), tokenUpTo())} />
+            </div>
+          )}
+        </For>
+        <Show when={foldsOf(l)}>
+          <div class={`ln fold lvl-${l.lvl}`} onClick={() => c.toggleFold(l)} title="Show the whole stack trace">
+            <span class="ln-x" />
+            <Prefix l={l} cont />
+            <span class="txt">
+              <Icon name="chevron-down" size={10} /> {count(frames.length - FOLD_SHOW)} more lines
+            </span>
+          </div>
+        </Show>
+      </>
+    ) : null;
     const isOpen = () => c.expanded().has(l);
     return (
       <>
@@ -914,24 +933,7 @@ export function LogLines(props: { ctx: LogCtx; ref: (h: LinesHandle | undefined)
           </Show>
           <RowText pieces={head().pieces} onValue={onValue} />
         </div>
-        <For each={more()}>
-          {(text) => (
-            <div class={[`ln cont lvl-${l.lvl}`, { sel: c.selected() === l, inspan: inSpan(l) }]} onMouseDown={noShiftSelect} onClick={(e) => clickLine(l, e)}>
-              <span class="ln-x" />
-              <Prefix l={l} cont />
-              <RowText pieces={textPieces(text, text.includes("\x1b"), pretty(), c.hl(), tokenUpTo())} />
-            </div>
-          )}
-        </For>
-        <Show when={folded()}>
-          <div class={`ln fold lvl-${l.lvl}`} onClick={() => c.toggleFold(l)} title="Show the whole stack trace">
-            <span class="ln-x" />
-            <Prefix l={l} cont />
-            <span class="txt">
-              <Icon name="chevron-down" size={10} /> {count(l.more!.length - FOLD_SHOW)} more lines
-            </span>
-          </div>
-        </Show>
+        {continuations}
         <Show when={isOpen()}>
           <Detail l={l} />
         </Show>
