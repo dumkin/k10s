@@ -370,7 +370,10 @@ function ordering(desc: boolean, byName: boolean) {
 export interface Sorted {
   by: SortBy;
   rows: UIRow[];
-  set: Set<UIRow>;
+  /** Which rows occupied each feed position before sorting. */
+  input: UIRow[];
+  /** Membership index for insertions, removals and snapshots with a different order. */
+  set?: Set<UIRow>;
   /** The order of rows. */
   cmp: (a: UIRow, b: UIRow) => number;
   /** How this order came from `prev` (unless it was sorted afresh): rows `added` (in order), rows `removed`. */
@@ -396,6 +399,42 @@ function insertSorted(sorted: UIRow[], added: UIRow[], cmp: (a: UIRow, b: UIRow)
   return out;
 }
 
+// Feed Maps keep replacements in place. Skip identical positions and
+// recognise an isolated insert/delete by the next unchanged row. An
+// arbitrary reorder falls back to membership checks in sortRows.
+function smallChanges(rows: UIRow[], before: UIRow[], limit: number) {
+  if (before.length - rows.length > limit) return;
+  const added: UIRow[] = [];
+  const gone = new Set<UIRow>();
+  let shifted = false;
+  let i = 0;
+  let j = 0;
+  while (i < rows.length || j < before.length) {
+    const r = rows[i];
+    const old = before[j];
+    if (r === old) {
+      i++;
+      j++;
+      continue;
+    }
+    if (added.length > limit) {
+      if (shifted) return;
+      break; // enough replacements to require a full sort
+    }
+    if (r && old && r.key !== old.key) {
+      shifted = true;
+      if (r === before[j + 1]) gone.add(before[j++]);
+      else if (old === rows[i + 1]) added.push(rows[i++]);
+      else return;
+      continue;
+    }
+    if (r) added.push(rows[i++]);
+    if (old) gone.add(before[j++]);
+  }
+  // An unchanged object removed and added elsewhere simply moved.
+  return { added: shifted ? added.filter((r) => !gone.delete(r)) : added, gone };
+}
+
 /**
  * Sorts all rows of `rows` for `by`. When only a few rows changed since `prev` (the usual update), the
  * previous order is kept and they are taken out and put in place; else, a full sort with cached keys.
@@ -404,25 +443,32 @@ export function sortRows(rows: UIRow[], by: SortBy, prev?: Sorted): Sorted {
   const { key, stable } = sortKeyOf(by);
   const cmpParts = ordering(by.desc, !by.special && by.index < 0 ? true : by.special === "name");
   const cmp = prev && sameSort(prev.by, by) ? prev.cmp : (a: UIRow, b: UIRow) => cmpParts(key ? key(a) : null, nameKey(a), a, key ? key(b) : null, nameKey(b), b);
-  if (prev && stable && sameSort(prev.by, by)) {
-    const added: UIRow[] = [];
-    for (const r of rows) if (!prev.set.has(r)) added.push(r);
+  const limit = Math.max(256, rows.length >> 3);
+  if (prev && stable && sameSort(prev.by, by) && rows.length - prev.rows.length <= limit) {
+    const patch = smallChanges(rows, prev.input, limit);
+    const added = patch?.added ?? [];
+    if (!patch && rows.length) {
+      const members = (prev.set ??= new Set(prev.rows));
+      for (const r of rows) if (!members.has(r)) added.push(r);
+    }
     const gone = prev.rows.length - (rows.length - added.length);
     if (!added.length && !gone) return prev;
-    if (added.length <= Math.max(256, rows.length >> 3)) {
-      const set = new Set(rows);
-      const removed: UIRow[] = [];
-      const kept = gone ? prev.rows.filter((r) => set.has(r) || (removed.push(r), false)) : prev.rows;
+    if (added.length <= limit) {
+      const set = patch ? undefined : new Set(rows);
+      const removed: UIRow[] = rows.length ? [] : prev.rows;
+      let kept = prev.rows;
+      if (!rows.length) kept = [];
+      else if (gone) kept = prev.rows.filter((r) => (patch ? !patch.gone.has(r) : set!.has(r)) || (removed.push(r), false));
       added.sort(cmp);
       // Only one step back is ever looked at (`visible` below). Without this, every order would keep the one
       // before it, and with it all its rows: a table under a stream of updates grew by megabytes a second.
       prev.delta = undefined;
-      return { by, rows: added.length ? insertSorted(kept, added, cmp) : kept, set, cmp, delta: { prev, added, removed } };
+      return { by, rows: added.length ? insertSorted(kept, added, cmp) : kept, input: rows.slice(), set, cmp, delta: { prev, added, removed } };
     }
   }
   const decorated = rows.map((r) => ({ k: key ? key(r) : null, n: nameKey(r), r }));
   decorated.sort((a, b) => cmpParts(a.k, a.n, a.r, b.k, b.n, b.r));
-  return { by, rows: decorated.map((d) => d.r), set: new Set(rows), cmp };
+  return { by, rows: decorated.map((d) => d.r), input: rows.slice(), cmp };
 }
 
 /** Rows shown (filtered, in order), and what they were computed from. */
