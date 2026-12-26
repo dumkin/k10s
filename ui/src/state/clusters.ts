@@ -160,6 +160,16 @@ export function toggleCluster(name: string) {
 // before the store has committed "connecting". Only the latest attempt can win.
 const connecting = new Map<string, symbol>();
 
+// Status updates are partial. Keep discovery (and the table columns derived
+// from it) while a reconnect is pending. Only touch fields that changed.
+function updateStatus(name: string, patch: ClusterStatus) {
+  setClusterStatus((draft) => {
+    const current = draft[name];
+    if (current?.state) Object.assign(current, patch);
+    else draft[name] = patch;
+  });
+}
+
 /**
  * Connects (or with `force`, reconnects with fresh credentials) a cluster. Resolves to whether it is
  * connected now — the error itself lands in `clusterStatus`. Open tables, pickers and log streams of the
@@ -171,15 +181,15 @@ export async function ensureConnected(name: string, force = false): Promise<bool
   if (!force && (st?.state === "connected" || st?.state === "connecting") && (st.info || st.state === "connecting")) return st.state === "connected";
   const attempt = Symbol();
   connecting.set(name, attempt);
-  setClusterStatus((draft) => { draft[name] = { state: "connecting", message: undefined }; });
+  updateStatus(name, { state: "connecting", message: undefined });
   try {
     const info = await (force ? backend().reconnect(name) : backend().connect(name));
     if (connecting.get(name) !== attempt) return false;
-    setClusterStatus((draft) => { draft[name] = { state: "connected", info, version: info.version ?? undefined, message: undefined }; });
+    updateStatus(name, { state: "connected", info, version: info.version ?? undefined, message: undefined });
     return true;
   } catch (e) {
     if (connecting.get(name) !== attempt) return false;
-    setClusterStatus((draft) => { draft[name] = { state: "error", message: errorMessage(e), info: undefined }; });
+    updateStatus(name, { state: "error", message: errorMessage(e), info: undefined });
     return false;
   } finally {
     if (connecting.get(name) === attempt) connecting.delete(name);
@@ -199,7 +209,7 @@ export function retryCluster(name: string): Promise<boolean> {
 
 export async function refreshDiscovery(name: string) {
   const info = await backend().refreshDiscovery(name);
-  setClusterStatus((draft) => { draft[name] = { state: "connected", info, version: info.version ?? undefined }; });
+  updateStatus(name, { state: "connected", info, version: info.version ?? undefined });
 }
 
 export function saveClusterSet(name: string, clusters = selectedClusters()) {
@@ -220,10 +230,10 @@ export function listenEngineEvents() {
     const prev = clusterStatus[e.context];
     if (e.state === "connected") {
       // Keep the discovery info we already have; `ensureConnected` fills it in.
-      setClusterStatus((draft) => { draft[e.context] = { ...draft[e.context], state: "connected", version: e.version, message: undefined }; });
+      updateStatus(e.context, { state: "connected", version: e.version, message: undefined });
       if (!prev?.info && selectedClusters().includes(e.context)) void ensureConnected(e.context, false);
     } else {
-      setClusterStatus((draft) => { draft[e.context] = { ...draft[e.context], state: e.state, message: e.message, ...(e.state === "disconnected" ? { info: undefined } : {}) }; });
+      updateStatus(e.context, { state: e.state, message: e.message, ...(e.state === "disconnected" ? { info: undefined } : {}) });
     }
   });
 }
