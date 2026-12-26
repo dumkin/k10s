@@ -340,8 +340,8 @@ export function ResourceView() {
     };
     window.addEventListener("mouseup", onMouseUp);
     onCleanup(() => window.removeEventListener("mouseup", onMouseUp));
-    setHistoryRowName((key) => mainView.rowByKey(key)?.n);
-    setFilterShows(showsRows);
+    onCleanup(setHistoryRowName((key) => mainView.rowByKey(key)?.n));
+    onCleanup(setFilterShows(showsRows));
     onCleanup(registerCommands(viewCommands));
     onCleanup(addHintPanel(() => <NamespaceKeysHint />));
   });

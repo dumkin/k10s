@@ -26,11 +26,13 @@ export const filter = filterText;
 export const recentFilters = recentList("recentFilters", 20);
 const filterUse = recentUse(recentFilters);
 /** Whether the table shows rows: a filter that shows none (a typo, most likely) is not remembered for having stood. */
-let filterShows: () => boolean = () => true;
+let filterShows: (() => boolean) | undefined;
 
 /** Lets the table tell whether the filter shows rows. */
 export function setFilterShows(fn: () => boolean) {
   filterShows = fn;
+  // This closure owns the table model, including its last sorted rows.
+  return () => { if (filterShows === fn) filterShows = undefined; };
 }
 
 /** Sets the filter: typed, or picked from the recent ones. */
@@ -51,7 +53,7 @@ export function rememberFilter() {
 export function replaceFilter(text: string, restored = false) {
   const cur = filter();
   if (cur === text) return;
-  if (cur) filterUse.dropped(cur, filterShows());
+  if (cur) filterUse.dropped(cur, filterShows?.() ?? true);
   if (restored) filterUse.restored();
   else filterUse.changed();
   setFilterText(text);
@@ -357,10 +359,11 @@ const [forwardStack, setForwardStack] = createSignal<NavState[]>([]);
 export const backTarget = (): NavState | undefined => backStack()[backStack().length - 1];
 export const forwardTarget = (): NavState | undefined => forwardStack()[forwardStack().length - 1];
 
-let rowName: (key: string) => string | undefined = () => undefined;
+let rowName: ((key: string) => string | undefined) | undefined;
 /** Lets history entries name their selected object (the table registers its row lookup). */
 export function setHistoryRowName(fn: (key: string) => string | undefined) {
   rowName = fn;
+  return () => { if (rowName === fn) rowName = undefined; };
 }
 
 function snapshot(): NavState {
@@ -370,7 +373,7 @@ function snapshot(): NavState {
     namespaces: namespaces(),
     filter: filter(),
     selected,
-    selectedName: selected ? rowName(selected) : undefined,
+    selectedName: selected ? rowName?.(selected) : undefined,
     details: detailsOpen() && !!selected,
     tab: detailsTab(),
   };
