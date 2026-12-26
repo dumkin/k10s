@@ -127,7 +127,11 @@ function applyStatus(setStatuses: StoreSetter<Record<string, FeedState>>, m: Ext
   // earlier attempt (the cluster was unreachable, then connected — the engine resolves it again).
   const ck = feedKey(m.c, null);
   setStatuses((draft) => {
-    draft[feedKey(m.c, m.ns)] = status as FeedState;
+    // The Solid 1 store patched this path in place. A reconnect can
+    // send the same feed a status with some fields omitted.
+    const key = feedKey(m.c, m.ns);
+    if (draft[key]) Object.assign(draft[key], status);
+    else draft[key] = status as FeedState;
     if (m.ns !== null && (draft[ck]?.state === "connecting" || draft[ck]?.state === "error")) delete draft[ck];
   });
 }
