@@ -336,20 +336,31 @@ function CellView(p: { col: TableColumn; row: Accessor<UIRow> }) {
   const t = def.live ? () => now() : () => 0;
   const tone = () => def.tone?.(cell(), t());
   if (def.dot) {
+    const labelClass = () => {
+      const value = tone();
+      return value === 2 || value === 3 || value === 4 ? `ellipsis tone-${value}` : "ellipsis";
+    };
     return (
       <div role="gridcell" data-col={id} class={["td st", { "empty-cell": !text() }]} title={text()}>
         <Show when={text()}>
           <span class={`dot tone-${tone() ?? 0}`} />
-          <span class={`ellipsis ${tone() === 2 || tone() === 3 || tone() === 4 ? `tone-${tone()}` : ""}`}>{text()}</span>
+          <span class={labelClass()}>{text()}</span>
         </Show>
       </div>
     );
   }
+  // A recycled cell can see a different row on every frame. A primitive
+  // class lets Solid skip the class list diff when the appearance is unchanged.
+  const base = c.align === "right" ? "td r" : "td";
+  const cellClass = () => {
+    const value = tone();
+    return base + (value === undefined ? "" : ` tone-${value}`) + (text() === "" ? " empty-cell" : "");
+  };
   return (
     <div
       role="gridcell"
       data-col={id}
-      class={[`td ${c.align === "right" ? "r" : ""} ${tone() !== undefined ? `tone-${tone()}` : ""}`, { "empty-cell": text() === "" }]}
+      class={cellClass()}
       title={def.title ? def.title(cell()) : c.kind === "text" || c.kind === "labels" ? text() : undefined}
     >
       {text()}
