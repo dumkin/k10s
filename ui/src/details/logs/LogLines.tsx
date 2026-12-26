@@ -144,16 +144,20 @@ export function Pieces(props: { pieces: Piece[]; onValue?: (e: MouseEvent, key: 
   return (
     <>
       {props.pieces.map((p) => {
-        if (p.field !== undefined && props.onValue) {
+        // New highlights replace the pieces. Bind each immutable token once,
+        // so the compiler doesn't install text and class effects on every span.
+        const { text, cls, mark, style, field } = p;
+        if (field !== undefined && props.onValue) {
+          const classes = `${cls ?? ""} f-click${mark ? " mark" : ""}`;
           return (
-            <span class={`${p.cls ?? ""} f-click${p.mark ? " mark" : ""}`} onClick={[click, p]} onMouseOver={[valueTitle, p]}>
-              {p.text}
+            <span class={/* @static */ classes} onClick={[click, p]} onMouseOver={[valueTitle, p]}>
+              {text}
             </span>
           );
         }
-        if (p.mark) return <mark class={p.cls} style={p.style}>{p.text}</mark>;
-        if (p.cls || p.style) return <span class={p.cls} style={p.style}>{p.text}</span>;
-        return p.text;
+        if (mark) return <mark class={/* @static */ cls} style={/* @static */ style}>{text}</mark>;
+        if (cls || style) return <span class={/* @static */ cls} style={/* @static */ style}>{text}</span>;
+        return text;
       })}
     </>
   );
