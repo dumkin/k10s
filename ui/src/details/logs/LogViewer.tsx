@@ -1,4 +1,4 @@
-import { type Accessor, createEffect, createMemo, createSignal, createStore, For, onCleanup, onFlush, onSettled, reconcile, Show, untrack } from "solid-js";
+import { type Accessor, createEffect, createMemo, createSignal, createStore, flush as flushSolid, For, onCleanup, onFlush, onSettled, reconcile, Show, untrack } from "solid-js";
 import { type JSX } from "@solidjs/web";
 import { Icon, type IconName } from "../../components/Icon";
 import { Popover } from "../../components/Popover";
@@ -367,7 +367,7 @@ export function LogViewer(props: LogViewerProps) {
     const every = () => (timing.showEvery ? Math.min(timing.maxEvery, Math.max(timing.showEvery, cost * 2, lines?.shown() === false ? HIDDEN_EVERY : 0)) : 0);
     let measuring = false;
     /** Count each drawing once, including the DOM updates after the writes. */
-    const commit = (change: () => void) => {
+    const commit = (change: () => void, firstPacket = false) => {
       lines?.sync();
       const t0 = performance.now();
       change();
@@ -377,11 +377,18 @@ export function LogViewer(props: LogViewerProps) {
       // it back until the timer checks the actual end of this flush.
       if (measuring) return;
       measuring = true;
-      onFlush(() => {
+      const drawn = () => {
         measuring = false;
         doneAt = performance.now();
         cost = Math.max(doneAt - t0, cost * 0.75);
-      });
+      };
+      if (firstPacket) {
+        // The channel may drain many queued packets in this same task. Draw
+        // the first lines now so parsing the rest doesn't count as drawing
+        // or postpone the next update. Later packets keep the normal pacing.
+        flushSolid();
+        drawn();
+      } else onFlush(drawn);
     };
     const take = (batch: LogLine[]) => {
       // Paused with the buffer full: the lines shown stay, those that come are counted, not kept.
@@ -392,7 +399,7 @@ export function LogViewer(props: LogViewerProps) {
         else skipped.set(i, { n: 1, from: ts ?? Date.now() });
       }
     };
-    const show = () => {
+    const show = (firstPacket = false) => {
       clearTimeout(showTimer);
       showTimer = undefined;
       if (!waiting.length) return;
@@ -402,9 +409,9 @@ export function LogViewer(props: LogViewerProps) {
       firstWaitAt = 0;
       commit(() => {
         for (const b of all) take(b);
-      });
+      }, firstPacket);
     };
-    const schedule = () => {
+    const schedule = (firstPacket = false) => {
       if (!waiting.length) return;
       if (showTimer !== undefined) {
         // (Held back, more than enough text waits: it goes in at the usual pace.)
@@ -417,7 +424,7 @@ export function LogViewer(props: LogViewerProps) {
       let at = doneAt + every();
       const busy = timing.hold ? (lines?.busyUntil() ?? 0) : 0;
       if (busy > now && waitingBytes < HOLD_BYTES) at = Math.max(at, Math.min(busy, firstWaitAt + (busy === Infinity ? PRESS_HOLD_MS : timing.hold)));
-      if (at <= now) show();
+      if (at <= now) show(firstPacket);
       else
         showTimer = setTimeout(() => {
           showTimer = undefined;
@@ -439,6 +446,9 @@ export function LogViewer(props: LogViewerProps) {
       skipped.clear();
     };
     let active = true;
+    // A backend can call back during subscription, inside the stream effect.
+    // Only request a synchronous draw from a later transport callback.
+    let subscribed = false;
     arr.ask(logSpec.targets.map((t) => t.id!), Date.now());
     const sub = backend().streamLogs(logSpec, (m) => {
       if (!active) return;
@@ -461,8 +471,9 @@ export function LogViewer(props: LogViewerProps) {
       waiting.push(m.l);
       early.seen(m.l);
       arr.add(m.l, Date.now());
-      schedule();
+      schedule(subscribed && doneAt === -Infinity);
     });
+    subscribed = true;
     // Pods come and go (rollout, scale, eviction): only their streams start and stop, and the lines of pods that
     // went away stay. `gone`: ids whose state says why they stopped (ours, not the engine's).
     const gone = new Set<number>();
