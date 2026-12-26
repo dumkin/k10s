@@ -573,7 +573,7 @@ export function ResourceView() {
                 return (
                   <button
                     class={["cluster-pill", { error: st().state === "error" || st().state === "conn", forbidden: st().state === "forbidden", "hidden-rows": hidden() }]}
-                    aria-pressed={(st().state === "ready" || st().state === "partial" || st().state === "loading" ? !hidden() : undefined) ? "true" : "false"}
+                    aria-pressed={st().state === "ready" || st().state === "partial" || st().state === "loading" ? (hidden() ? "false" : "true") : undefined}
                     title={title()}
                     data-hint={key()}
                     data-hint-ctx="table"

@@ -1060,7 +1060,7 @@ export function LogViewer(props: LogViewerProps) {
                   <button
                     class="opt"
                     role={item.on !== undefined ? "menuitemcheckbox" : "menuitem"}
-                    aria-checked={(item.on !== undefined ? item.on : undefined) ? "true" : "false"}
+                    aria-checked={item.on === undefined ? undefined : item.on ? "true" : "false"}
                     title={item.title}
                     data-key={item.hint}
                     onClick={() => {
