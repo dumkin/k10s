@@ -1063,6 +1063,10 @@ export function LogLines(props: { ctx: LogCtx; ref: (h: LinesHandle | undefined)
   }
 
   const empty = () => !layout().lines.length;
+  // Keep the two writes independent, as with class + classList in Solid 1.
+  // A wrap change replaces the class, so inline times inherit the line
+  // colour until Pretty is turned back on. Tokenisation stays unchanged.
+  createEffect(pretty, (on) => { el.classList.toggle("pretty", on); });
   return (
     <>
       <Show when={c.filtersOn()}>
@@ -1077,7 +1081,7 @@ export function LogLines(props: { ctx: LogCtx; ref: (h: LinesHandle | undefined)
         </div>
       </Show>
       <div
-        class={[`code logs ${wrap() ? "wrap" : "nowrap"}`, { pretty: pretty() }]}
+        class={`code logs ${wrap() ? "wrap" : "nowrap"}`}
         style={{ "--text-x": `${textX()}px` }}
         ref={el}
         tabindex={0}

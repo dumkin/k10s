@@ -1,4 +1,4 @@
-import { createEffect, createSignal, For, Match, onSettled, Show, Switch } from "solid-js";
+import { createEffect, createSignal, flush, For, Match, onSettled, Show, Switch } from "solid-js";
 import { type JSX, Portal } from "@solidjs/web";
 import mark from "../assets/brand/k10s-crab.svg";
 import { createSafeResource } from "../details/common";
@@ -76,7 +76,8 @@ function Sheet() {
     if (to === undefined) return;
     e.preventDefault();
     const next = SETTINGS_SECTIONS[Math.max(0, Math.min(SETTINGS_SECTIONS.length - 1, to))].id;
-    setSettingsOpen(next);
+    // Commit aria-selected and tabindex before focus announces the new tab.
+    flush(() => setSettingsOpen(next));
     focusTab(next);
   };
 
@@ -226,7 +227,8 @@ function Choice<T extends string>(props: { value: T; options: readonly { value: 
     e.preventDefault();
     const at = props.options.findIndex((o) => o.value === props.value);
     const next = props.options[Math.max(0, Math.min(props.options.length - 1, at + step))];
-    props.set(next.value);
+    // Likewise the newly focused radio must already be checked.
+    flush(() => props.set(next.value));
     group.querySelector<HTMLElement>(`[data-value="${next.value}"]`)?.focus();
   };
   return (
