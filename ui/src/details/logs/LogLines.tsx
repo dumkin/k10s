@@ -205,11 +205,13 @@ export function LogLines(props: { ctx: LogCtx; ref: (h: LinesHandle | undefined)
     // of no height (a dock tab not shown) draws nothing.
     const ro = new ResizeObserver(() => {
       const h = el.offsetHeight;
-      // A new horizontal scrollbar can shrink the viewport after pinning
-      // without resizing the outer box. Only follow, never move a reader.
-      if (h && h === height() && following() && el.scrollTop + el.clientHeight < el.scrollHeight - 1) pin();
+      const w = el.offsetWidth;
+      // A longer line can add a scrollbar after pinning, without changing
+      // the box. A width-only resize (F or Esc) keeps the current position
+      // until the next batch, with a spare row below the last line.
+      if (h && h === height() && w === width() && following() && el.scrollTop + el.clientHeight < el.scrollHeight - 1) pin();
       setHeight(h);
-      setWidth(el.offsetWidth);
+      setWidth(w);
     });
     ro.observe(el);
     const ctx2d = document.createElement("canvas").getContext("2d");
