@@ -176,6 +176,18 @@ function LongText(p: { text: string; max: number }) {
   );
 }
 
+// Solid 2 moves retained nodes with moveBefore. Unlike insertBefore, this
+// keeps focus when Tab scrolls a virtual row into the rendered range, so
+// Enter goes to a different handler. Use the renderer's fallback only while
+// a control in this list has focus. No extra work per row or scroll event.
+function preserveLogTabBehavior(list: HTMLDivElement) {
+  if (typeof list.moveBefore !== "function" || Object.hasOwn(list, "moveBefore")) return;
+  list.addEventListener("focusin", () => {
+    Object.defineProperty(list, "moveBefore", { configurable: true, value: undefined });
+  });
+  list.addEventListener("focusout", () => Reflect.deleteProperty(list, "moveBefore"));
+}
+
 export function LogLines(props: { ctx: LogCtx; ref: (h: LinesHandle | undefined) => void }) {
   const c = props.ctx;
   let el!: HTMLDivElement;
@@ -1156,7 +1168,7 @@ export function LogLines(props: { ctx: LogCtx; ref: (h: LinesHandle | undefined)
               <span class="txt">message</span>
             </div>
           </Show>
-          <div class="lines" style={{ transform: `translateY(${offsetTop()}px)` }}>
+          <div class="lines" ref={preserveLogTabBehavior} style={{ transform: `translateY(${offsetTop()}px)` }}>
             {/* Keyed by line (see `rowKey`), not by slot: a node stays with its line as it scrolls, and so does a text selection in it. */}
             <For each={windowKeys()}>{(key, k) => <Entry l={key.l} prev={() => layout().lines[startIndex() + k() - 1]} />}</For>
           </div>
