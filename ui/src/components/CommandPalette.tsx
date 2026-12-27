@@ -1,4 +1,4 @@
-import { createEffect, createMemo, createSignal, For, onSettled, Show } from "solid-js";
+import { createEffect, createMemo, createSignal, flush, For, onSettled, Show, untrack } from "solid-js";
 import { Portal } from "@solidjs/web";
 import { rank } from "../lib/fuzzy";
 import { bind, comboLabel } from "../lib/hotkeys";
@@ -25,7 +25,7 @@ export function CommandPalette() {
 function Palette(props: { initial: string }) {
   // What had the keyboard before the palette took it (read before its field is focused).
   const back = document.activeElement instanceof HTMLElement && document.activeElement !== document.body ? document.activeElement : null;
-  const [query, setQuery] = createSignal(props.initial);
+  const [query, setQuery] = createSignal(untrack(() => props.initial));
   let input!: HTMLInputElement;
   let list: HTMLDivElement | undefined;
   const close = () => setPaletteOpen(false);
@@ -65,7 +65,9 @@ function Palette(props: { initial: string }) {
   onSettled(() => {
     input.focus();
     input.setSelectionRange(input.value.length, input.value.length);
-    const unbind = bind({ combo: "escape", inInputs: true, priority: 200, run: close });
+    // close() returns false. The next Escape binding (e.g. Attention's
+    // filter) must see the closed palette when it checks modalOpen().
+    const unbind = bind({ combo: "escape", inInputs: true, priority: 200, run: () => flush(close) });
     // Modal: nothing behind it takes focus, clicks or a screen reader's attention while it is open. Closed, it gives
     // the keyboard back to what had it — unless what it ran took it elsewhere.
     const release = holdInert();
