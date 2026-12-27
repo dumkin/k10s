@@ -2042,7 +2042,7 @@ dependencies = [
 
 [[package]]
 name = "k10s"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "dirs",
  "jiff 1.1.1",
@@ -2063,7 +2063,7 @@ dependencies = [
 
 [[package]]
 name = "k10s-core"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "base64 0.23.1",
  "bytes",

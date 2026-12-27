@@ -68,7 +68,7 @@ Read-only mode is enforced by the engine on every request that would change a cl
 
 ### Small and fast at fleet scale
 
-Rows are rendered in Rust, and the UI gets them in batches, at most every 33 ms. Tables, pickers and logs are virtualized, and watches are shared between views and stay warm for three minutes by default, so going back is instant. k10s uses the system's web view instead of bundling a browser: the download is about 9 MB, and the installed app takes 22 MB. With 10,000 pods on screen it takes about 210 MB of memory and about 1% of a CPU core; Aptakube takes 1.1 GB, Freelens 715 MB and k9s 1.4 GB for the same table. A big list comes in a few pages fetched at once and read as they stream in: 100,000 namespaces in about a second, with 9 requests to the API server. See [Benchmarks](#benchmarks).
+Rows are rendered in Rust, and the UI gets them in batches, at most every 33 ms. Tables, pickers and logs are virtualized, and watches are shared between views and stay warm for three minutes by default, so going back is instant. k10s uses the system's web view. For Macs with Apple silicon, the [disk image](../../releases/tag/v0.2.1) is about 9 MB and the installed app takes 21 MB. With 10,000 pods on screen, k10s 0.1.0 used about 210 MB of memory and 1% of a CPU core at idle. Aptakube used 1.1 GB, Freelens 715 MB and k9s 1.4 GB for the same table. k10s requests several pages of a large list in parallel and parses them as they arrive. In that benchmark, 100,000 namespaces took about a second and 9 requests to the API server. See [Benchmarks](#benchmarks).
 
 ### Keyboard first, with k9s habits
 
@@ -138,8 +138,8 @@ Five popular Kubernetes clients, side by side. Checked on 2026-10-04 against eac
 | **Source** | AGPL-3.0 | Apache-2.0 | Closed | MIT | Apache-2.0 | Closed |
 | **Account** | None | None | Lens ID required | None | None | License key |
 | **Telemetry** | None¹ | None¹ | On by default | None¹ | None¹ | App version, OS, device ID and name on license and update checks |
-| **Download, macOS on Apple silicon** | ~9 MB | 39 MB | 253 MB | 200 MB | 144 MB | 33 MB |
-| **Installed, macOS** | 22 MB | 127 MB | 790 MB | 604 MB | 371 MB | 53 MB |
+| **Download, macOS on Apple silicon** | 9 MB | 39 MB | 253 MB | 200 MB | 144 MB | 33 MB |
+| **Installed, macOS** | 21 MB | 127 MB | 790 MB | 604 MB | 371 MB | 53 MB |
 | **Several clusters in one table** | ✓ | – | – | – | ✓ | ✓ |
 | **Without the right to list namespaces** | Asks; remembered per cluster and zone group | Type it; remembered per context | List them in the cluster's settings | List them in the cluster's settings | List them in the cluster's settings | Type it; only the last one is kept |
 | **Read-only mode** | ✓ enforced by the engine | ✓ | – | – | – | – |
@@ -164,7 +164,7 @@ Five popular Kubernetes clients, side by side. Checked on 2026-10-04 against eac
 
 <img alt="Bar charts for k10s, Aptakube, Headlamp, Freelens and k9s, one bar per Mac: time to a table of 10,000 pods, memory, CPU while pods change, data downloaded, memory with five clusters and with 50,000 pods, time to 100,000 namespaces, CPU while following a log" src="docs/assets/bench.svg">
 
-k10s and four other clients, on the same local clusters and with nobody at the Mac: the latest version of each with its default settings, the median of 5 to 9 runs; lower is better everywhere. How it's measured, every number, and how to repeat it on your own Mac: [k10s-bench](../../../k10s-bench).
+On October 5, 2026, we measured k10s 0.1.0 and four other clients with their default settings on the same Mac and local clusters. Each bar shows the median of 5 to 9 runs. Lower is better. See [k10s-bench](../../../k10s-bench) for the method, the results and how to repeat the measurements.
 
 ## Install
 
